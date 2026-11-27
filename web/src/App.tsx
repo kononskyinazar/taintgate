@@ -1,8 +1,8 @@
 import "@xyflow/react/dist/style.css";
 import { ReactFlow } from "@xyflow/react";
-import type { Ping } from "./gen/Ping";
+import type { Source } from "./gen/Source";
 
-export const ping: Ping = { id: 1, label: "ok" };
+export const source: Source = "User";
 
 export default function App() {
 	return <ReactFlow nodes={[]} edges={[]} />;

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/untrusted_write.rs:11:31
+   |
+11 |     call_write("add_to_cart", untrusted);
+   |     ----------                ^^^^^^^^^ expected `Trusted<BTreeMap<String, Value>>`, found `Labeled<BTreeMap<String, Value>>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `gate_core::Trusted<BTreeMap<String, serde_json::value::Value>>`
+              found struct `Labeled<BTreeMap<String, serde_json::value::Value>>`
+note: function defined here
+  --> src/approval.rs
+   |
+   | pub fn call_write(tool: &str, args: Trusted<WriteArgs>) -> Write {
+   |        ^^^^^^^^^^

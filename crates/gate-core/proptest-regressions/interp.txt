@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9d11916d932a0c00a942f97f5b638e59e81d444baf36ef1a2a783371962bde24 # shrinks to choices = [(0, 0, 0), (2, 0, 3)], decisions = [], max_price = Some(0)
+cc 202fd380dfd4a1a90133b0a698bd87fe692c76d85b324b83047a138c6a642a9f # shrinks to choices = [(4, 0, 0)], decisions = [], max_price = Some(0)
+cc abeebb942787a37b7109c7564545c686b6520b93c2dd974671a213ffb96b8de8 # shrinks to choices = [(0, 0, 0), (0, 0, 0), (0, 0, 0), (4, 0, 0), (0, 0, 0), (4, 0, 0)], decisions = [false], max_price = None
+cc f01522417202c03d4d52c2c7cf659d14cc2c1c70aa232bab8dcc771c36d5d52b # shrinks to choices = [(3, 0, 0), (1, 0, 0), (4, 55, 0)], decisions = [], max_price = None
+cc 3f6fbebd2aec66da27c8efdcd293d001e41be87648de03e377ff023c5f4dab14 # shrinks to choices = [(0, 0, 30), (1, 0, 0), (4, 1, 1)], decisions = [], max_price = None

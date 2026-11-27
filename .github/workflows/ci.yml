@@ -9,7 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # installs the rust-toolchain.toml pin before rust-cache keys on the rustc version
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       # cargo test regenerates web/src/gen; add -N makes new untracked .ts files show up in the diff
