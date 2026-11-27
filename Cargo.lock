@@ -607,10 +607,12 @@ dependencies = [
 name = "gate-server"
 version = "0.1.0"
 dependencies = [
+ "gate-core",
  "reqwest",
  "rmcp",
  "serde",
  "serde_json",
+ "sha2",
  "tantivy",
  "tokio",
 ]

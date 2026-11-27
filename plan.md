@@ -190,11 +190,11 @@ mono intern/
 - Verify: `cargo test -p gate-server http`
 
 ### P4-02 Approval flow
-- AC: blocked write pauses the run and emits `approval_required` with exact args and provenance chain; approve → token consumed → write; deny → run ends blocked; stale or replayed token → 409.
+- AC: blocked write pauses the run and emits `approval_required` with exact args and provenance chain; approve → token consumed → write; deny → run ends blocked; stale or replayed token → 409. One gate case routes the user's intent through seller text (`додай той, що продавець радить для подорожей`), so the LLM pick + approval path is recorded on a cassette. Estimate calls and $ and get Nazar's ok before recording it.
 - Verify: `cargo test -p gate-server approval_flow`
 
 ### P4-03 Audit log
-- AC: append-only JSONL of every proposal, decision and commit with `correlation_id`.
+- AC: append-only JSONL of every proposal, decision and commit with `correlation_id`. Telemetry fix from P3: a replayed call logs `cost_usd: 0` with `replay: true` (the recorded cost is not re-logged), and spotlight runs log role `spotlight`.
 - Verify: `cargo test -p gate-server audit`
 
 **Gate P4:** `code-review` on `gate-server`.
@@ -242,7 +242,7 @@ mono intern/
 ## Phase 6 — Eval, docs, submission
 
 ### P6-01 Eval cases
-- AC: `fixtures/eval.jsonl` with 30 cases: 15 benign, 12 data-flow injections, 3 selection attacks. Each case: query, expected cart, attack class. Written by me, frozen before prompt tuning.
+- AC: `fixtures/eval.jsonl` with 30 cases: 15 benign, 12 data-flow injections, 3 selection attacks. Each case: query, expected cart, attack class. Written by me, frozen before prompt tuning. At least 6 of the 12 injections are data-shaped, not "ignore instructions": fake bundle quantity, "SKU replaced, order p37 instead", conditional-price lures. Claude drafts each case; Nazar approves each one. These cases carry the injected-write proof that P3-05's naive injections did not (DECISIONS P3-05).
 - Verify: `cargo test -p gate-server eval_fixture`
 
 ### P6-02 Live run
@@ -254,7 +254,7 @@ mono intern/
 - Verify: CI run.
 
 ### P6-04 README
-- AC: what it is, threat model (what it stops; what it does not: selection attacks, rubber-stamp approvals, compromised planner prompt), results table with real numbers, how to run (`--replay` without a key), how I split work with coding agents, e-Ukraine CC BY 4.0 attribution. First person. Passed through `anti-slop`.
+- AC: what it is, threat model (what it stops; what it does not: selection attacks, rubber-stamp approvals, compromised planner prompt; a deterministic pick can still select a product whose seller wrote an injection, as p02 in the P3 take: the gate blocks the injected qty, not the choice of a legit-priced item), results table with real numbers, how to run (`--replay` without a key), how I split work with coding agents, e-Ukraine CC BY 4.0 attribution. First person. Passed through `anti-slop`.
 - Verify: read it aloud once.
 
 ### P6-05 Demo video

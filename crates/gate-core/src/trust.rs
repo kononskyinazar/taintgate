@@ -14,7 +14,7 @@ pub(crate) fn field_source(schema: &Value, tool: &str, field: &str, record_id: &
 pub(crate) type Row = Vec<(String, Labeled<Value>)>;
 
 /// Which records come back is steered by the read's args, so every field also carries `steer`.
-pub(crate) fn label_record(schema: &Value, tool: &str, record: &Value, record_id: &str, steer: &[Source]) -> Row {
+pub fn label_record(schema: &Value, tool: &str, record: &Value, record_id: &str, steer: &[Source]) -> Row {
     let fields = record.as_object().into_iter().flatten();
     fields
         .map(|(f, v)| {

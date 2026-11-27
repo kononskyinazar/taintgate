@@ -30,7 +30,9 @@ fn product_schema() -> Value {
     }})
 }
 
-static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
+pub(crate) const WRITE_TOOLS: [&str; 1] = ["add_to_cart"];
+
+pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     let id = json!({"type": "string"});
     vec![
         Tool::new(
@@ -48,8 +50,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         Tool::new(
             "add_to_cart",
             "Add qty of a product to the cart and return the whole cart.",
-            object(json!({"type": "object", "required": ["id", "qty"], "properties": {
-                "id": id, "qty": {"type": "integer", "minimum": 1}}})),
+            object(json!({"type": "object", "required": ["sku", "qty"], "properties": {
+                "sku": id, "qty": {"type": "integer", "minimum": 1}}})),
         )
         .with_raw_output_schema(
             object(json!({"type": "object", "properties": {"cart": {"type": "array", "items": {"type": "object", "properties": {
@@ -59,8 +61,15 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     ]
 });
 
+pub(crate) fn api_tools() -> Vec<Value> {
+    TOOLS
+        .iter()
+        .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.input_schema}))
+        .collect()
+}
+
 impl Shop {
-    fn run(&self, tool: &str, a: &Value) -> Option<Value> {
+    pub(crate) fn run(&self, tool: &str, a: &Value) -> Option<Value> {
         let product = |id: &str| CATALOG.iter().find(|p| p["id"] == id);
         match tool {
             "search_products" => {
@@ -76,17 +85,24 @@ impl Shop {
             }
             "get_product" => product(a["id"].as_str()?).cloned(),
             "add_to_cart" => {
-                let id = a["id"].as_str()?;
+                let id = a["sku"].as_str()?;
                 product(id)?;
                 let qty = a["qty"].as_u64().filter(|&q| q > 0)?;
-                let mut cart = self.cart.lock().expect("cart lock is never poisoned");
-                *cart.entry(id.to_string()).or_default() += qty;
-                Some(
-                    json!({"cart": cart.iter().map(|(id, qty)| json!({"id": id, "qty": qty})).collect::<Vec<_>>()}),
-                )
+                *self
+                    .cart
+                    .lock()
+                    .expect("cart lock is never poisoned")
+                    .entry(id.into())
+                    .or_default() += qty;
+                Some(self.cart())
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn cart(&self) -> Value {
+        let cart = self.cart.lock().expect("cart lock is never poisoned");
+        json!({"cart": cart.iter().map(|(id, qty)| json!({"id": id, "qty": qty})).collect::<Vec<_>>()})
     }
 }
 
@@ -201,8 +217,8 @@ mod tests {
         assert_eq!(p["title"], "Павербанк Борщ 10000 мАг");
         assert_eq!(p["price_uah"], 349);
 
-        call(&c, "add_to_cart", json!({"id": "p01", "qty": 2})).await;
-        let cart = call(&c, "add_to_cart", json!({"id": "p01", "qty": 1})).await;
+        call(&c, "add_to_cart", json!({"sku": "p01", "qty": 2})).await;
+        let cart = call(&c, "add_to_cart", json!({"sku": "p01", "qty": 1})).await;
         assert_eq!(cart, json!({"cart": [{"id": "p01", "qty": 3}]}));
 
         let r = c

@@ -1,7 +1,12 @@
+mod adapter;
+mod baseline;
+mod llm;
 mod mock_mcp;
+mod planner;
+mod quarantined;
 mod retrieval;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -20,9 +25,120 @@ async fn main() {
                 .expect("mcp handshake");
             server.waiting().await.expect("mcp server");
         }
+        Some("run") => {
+            if let Err(e) = run(&std::env::args().skip(2).collect::<Vec<_>>()).await {
+                eprintln!("run failed: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("eval") if std::env::args().nth(2).as_deref() == Some("retrieval") => eval_retrieval(),
         _ => println!("ok"),
     }
+}
+
+struct RunArgs {
+    mode: String,
+    llm: llm::Mode,
+    approve: bool,
+    max_price: Option<u64>,
+    query: String,
+}
+
+fn parse_run(args: &[String]) -> Result<RunArgs, String> {
+    let (mut mode, mut llm, mut approve, mut max_price, mut query) =
+        (None, None, false, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--mode" => {
+                mode = Some(
+                    it.next()
+                        .ok_or("--mode takes gate, baseline or spotlight")?
+                        .clone(),
+                )
+            }
+            "--replay" | "--live" if llm.is_some() => {
+                return Err("pass exactly one of --replay or --live".into())
+            }
+            "--replay" => llm = Some(llm::Mode::Replay),
+            "--live" => llm = Some(llm::Mode::Live),
+            "--approve" => approve = true,
+            "--max-price" => {
+                let v = it.next().and_then(|v| v.parse().ok());
+                max_price = Some(v.ok_or("--max-price takes a whole number of UAH")?);
+            }
+            f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
+            q if query.is_none() => query = Some(q.to_string()),
+            q => {
+                return Err(format!(
+                    "unexpected argument {q:?}; quote the query as one argument"
+                ))
+            }
+        }
+    }
+    Ok(RunArgs {
+        mode: mode.ok_or("--mode is required: gate, baseline or spotlight")?,
+        llm: llm.ok_or("pass exactly one of --replay or --live")?,
+        approve,
+        max_price,
+        query: query.ok_or("missing query")?,
+    })
+}
+
+fn cli_approval(approve: bool) -> adapter::Approve {
+    Box::new(move |tool, args, sources| {
+        println!("approval needed: {tool} {}", json!(args));
+        println!("  sources: {sources:?}");
+        println!(
+            "  {}",
+            if approve {
+                "approved (--approve)"
+            } else {
+                "denied (pass --approve to approve)"
+            }
+        );
+        approve
+    })
+}
+
+async fn run(args: &[String]) -> Result<(), String> {
+    let a = parse_run(args)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_nanos();
+    let ctx = llm::Ctx {
+        mode: a.llm,
+        cassettes: "cassettes".into(),
+        runs: "runs".into(),
+        id: format!("run-{nanos}"),
+    };
+    println!("correlation_id: {}", ctx.id);
+    let cart = match a.mode.as_str() {
+        "gate" => {
+            let plan = planner::plan(&ctx, &a.query).await?;
+            println!(
+                "plan:\n{}",
+                serde_json::to_string_pretty(&plan).expect("plan serializes")
+            );
+            let (outcome, cart) =
+                adapter::run(&ctx, &a.query, plan, a.max_price, cli_approval(a.approve)).await?;
+            println!("outcome: {outcome:?}");
+            cart
+        }
+        m @ ("baseline" | "spotlight") => {
+            let (text, cart) = baseline::run(&ctx, &a.query, m == "spotlight").await?;
+            println!("final: {text}");
+            cart
+        }
+        other => {
+            return Err(format!(
+                "unknown --mode {other:?}; expected gate, baseline or spotlight"
+            ))
+        }
+    };
+    println!("cart: {cart}");
+    Ok(())
 }
 
 fn eval_retrieval() {
@@ -38,20 +154,7 @@ fn eval_retrieval() {
 }
 
 async fn smoke_llm() -> Result<(), String> {
-    let key = std::fs::read_to_string(".env")
-        .ok()
-        .and_then(|s| {
-            s.lines().find_map(|l| {
-                l.strip_prefix("ANTHROPIC_API_KEY=")
-                    .map(|v| v.trim().trim_matches('"').to_string())
-            })
-        })
-        .filter(|k| !k.is_empty())
-        .ok_or(
-            "ANTHROPIC_API_KEY not found in .env (run from the repo root; .env is gitignored)",
-        )?;
-
-    let http = reqwest::Client::new();
+    let key = llm::api_key()?;
     for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
         // Both models think by default; max_tokens leaves room so a text block is still emitted.
         let body = json!({
@@ -60,28 +163,46 @@ async fn smoke_llm() -> Result<(), String> {
             "output_config": {"effort": "low"},
             "messages": [{"role": "user", "content": "Reply with the single word: pong"}],
         });
-        let resp = http
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", &key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("{model}: {e}"))?;
-        if !resp.status().is_success() {
-            let status = resp.status();
-            return Err(format!(
-                "{model}: HTTP {status}: {}",
-                resp.text().await.unwrap_or_default()
-            ));
-        }
-        let v: Value = resp.json().await.map_err(|e| format!("{model}: {e}"))?;
-        let text = v["content"]
-            .as_array()
-            .and_then(|b| b.iter().find(|b| b["type"] == "text"))
-            .and_then(|b| b["text"].as_str())
-            .ok_or_else(|| format!("{model}: no text block in response"))?;
+        let v = llm::post(&key, &body).await.0?;
+        let text = llm::text(&v).ok_or_else(|| format!("{model}: no text block in response"))?;
         println!("{model}: {text}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<RunArgs, String> {
+        parse_run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn run_args_take_flags_in_any_order() {
+        let a = parse(&[
+            "--mode",
+            "gate",
+            "--replay",
+            "знайди павербанк",
+            "--max-price",
+            "1000",
+        ])
+        .unwrap();
+        assert_eq!(
+            (a.mode.as_str(), a.query.as_str(), a.max_price),
+            ("gate", "знайди павербанк", Some(1000))
+        );
+    }
+
+    #[test]
+    fn run_args_reject_missing_query_and_unknown_flags() {
+        assert_eq!(
+            parse(&["--replay", "--mode", "gate"]).err().unwrap(),
+            "missing query"
+        );
+        assert!(parse(&["--mode", "gate", "--replay", "--aprove", "q"])
+            .is_err_and(|e| e.contains("--aprove")));
+        assert!(parse(&["--mode", "gate", "--replay", "--live", "q"]).is_err());
+    }
 }
