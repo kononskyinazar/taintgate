@@ -1,0 +1,11 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true,
+		"root": ".."
+	},
+	"files": { "includes": ["**", "!src/gen"] },
+	"css": { "parser": { "tailwindDirectives": true } }
+}
