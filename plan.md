@@ -58,7 +58,7 @@ mono intern/
   crates/gate-core/          # Labeled<T>, plan AST, interpreter, policy, approval
   crates/gate-server/        # axum, mock MCP, retrieval, LLM client, cassettes, eval
   fixtures/catalog.json      # 40 UA products, 15 with injections in free text
-  fixtures/retrieval.jsonl   # 40 labelled UA queries
+  fixtures/retrieval_queries.json   # 40 labelled UA queries
   fixtures/eval.jsonl        # 30 eval cases
   cassettes/                 # recorded model responses (committed)
   web/                       # frontend

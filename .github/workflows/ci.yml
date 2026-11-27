@@ -8,17 +8,17 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # installs the rust-toolchain.toml pin before rust-cache keys on the rustc version
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       # cargo test regenerates web/src/gen; add -N makes new untracked .ts files show up in the diff
       - run: git add -N web/src/gen && git diff --exit-code web/src/gen
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm

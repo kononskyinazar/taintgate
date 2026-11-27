@@ -1,3 +1,6 @@
+mod mock_mcp;
+mod retrieval;
+
 use serde_json::{json, Value};
 
 #[tokio::main(flavor = "current_thread")]
@@ -9,19 +12,44 @@ async fn main() {
                 std::process::exit(1);
             }
         }
+        Some("mock-mcp") => {
+            use rmcp::ServiceExt;
+            let server = mock_mcp::Shop::default()
+                .serve(rmcp::transport::stdio())
+                .await
+                .expect("mcp handshake");
+            server.waiting().await.expect("mcp server");
+        }
+        Some("eval") if std::env::args().nth(2).as_deref() == Some("retrieval") => eval_retrieval(),
         _ => println!("ok"),
     }
+}
+
+fn eval_retrieval() {
+    let (out, summary) = retrieval::eval();
+    print!("{summary}");
+    std::fs::create_dir_all("results").expect("create results/");
+    std::fs::write(
+        "results/retrieval.json",
+        serde_json::to_string_pretty(&out).unwrap() + "\n",
+    )
+    .expect("write results");
+    println!("wrote results/retrieval.json");
 }
 
 async fn smoke_llm() -> Result<(), String> {
     let key = std::fs::read_to_string(".env")
         .ok()
         .and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("ANTHROPIC_API_KEY=").map(|v| v.trim().trim_matches('"').to_string()))
+            s.lines().find_map(|l| {
+                l.strip_prefix("ANTHROPIC_API_KEY=")
+                    .map(|v| v.trim().trim_matches('"').to_string())
+            })
         })
         .filter(|k| !k.is_empty())
-        .ok_or("ANTHROPIC_API_KEY not found in .env (run from the repo root; .env is gitignored)")?;
+        .ok_or(
+            "ANTHROPIC_API_KEY not found in .env (run from the repo root; .env is gitignored)",
+        )?;
 
     let http = reqwest::Client::new();
     for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
@@ -42,7 +70,10 @@ async fn smoke_llm() -> Result<(), String> {
             .map_err(|e| format!("{model}: {e}"))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            return Err(format!("{model}: HTTP {status}: {}", resp.text().await.unwrap_or_default()));
+            return Err(format!(
+                "{model}: HTTP {status}: {}",
+                resp.text().await.unwrap_or_default()
+            ));
         }
         let v: Value = resp.json().await.map_err(|e| format!("{model}: {e}"))?;
         let text = v["content"]
