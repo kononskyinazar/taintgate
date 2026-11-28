@@ -1,5 +1,3 @@
-//! Runs a `Plan` without I/O: tools, models and the human's decision all live behind `World`.
-
 use crate::trust::{extract, label_record, pick_llm, Row};
 use crate::{call_write, declassify, ApprovalToken, Arg, Args, Labeled, Op, PickMode, Plan, Rejected, Source, Trusted, Write, WriteArgs};
 use serde_json::{Map, Value};
@@ -9,13 +7,11 @@ pub trait World {
     /// The tool's records plus its output schema, whose `x-trust` annotations label each field.
     fn read(&mut self, tool: &str, args: &WriteArgs) -> Result<(Vec<Value>, Value), String>;
     fn extract(&mut self, text: &Value, target: &str) -> Result<Value, String>;
-    /// The LLM's choice: an index into `candidates`.
     fn pick(&mut self, candidates: &Value) -> Result<usize, String>;
     /// Blocks until the human answers, so a server runs `run` on a blocking thread. On approve it
     /// mints with `approve(run_id, plan_hash, tool, args)` over exactly what the human was shown.
     fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Result<Option<ApprovalToken>, String>;
     fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String>;
-    /// Called after step `index` completes, so a UI can show each value and its provenance.
     fn step(&mut self, _index: usize, _var: &str, _value: &Labeled<Value>) {}
 }
 
@@ -23,9 +19,7 @@ pub trait World {
 pub enum Outcome {
     Done,
     Denied,
-    /// The item is over `max_price`, or its price was never seen.
     OverBudget,
-    /// The token from `World::approve` was not minted for this run, plan, tool and args.
     Rejected(Rejected),
 }
 
@@ -163,8 +157,8 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                         }
                     }
                 };
-                // No schema covers a write's result, so it is untrusted. The token id is audit trail,
-                // never trust: `Trusted::try_from` refuses `Approved`.
+                // `World::write` returns no schema, so the whole result is untrusted. The token id is
+                // audit trail, never trust: `Trusted::try_from` refuses `Approved`.
                 let mut result_sources = vec![Source::Untrusted { tool: tool.clone(), field: "result".into(), record_id: String::new() }];
                 result_sources.extend(write.approval().map(|token_id| Source::Approved { token_id: token_id.into() }));
                 let result = world.write(write, &sources)?;
@@ -190,7 +184,6 @@ mod tests {
         catalog: Vec<Value>,
         schema: Value,
         decisions: Vec<bool>,
-        /// The provenance shown at each approval prompt.
         asked: Vec<Vec<Source>>,
         denied: bool,
         writes: Vec<Write>,
@@ -291,7 +284,6 @@ mod tests {
         assert_eq!((w.asked.len(), w.writes[0].approval()), (0, None));
     }
 
-    /// Maps raw numbers to a valid plan: every var is bound before use, and picks only read lists.
     fn plan_from(choices: &[(u8, usize, usize)]) -> Plan {
         let (mut steps, mut rows, mut all): (Vec<Step>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
         let arg = |all: &Vec<String>, n: usize| match n % (all.len() + 1) {

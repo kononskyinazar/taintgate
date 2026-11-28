@@ -9,8 +9,8 @@ I built this for the monobank AI internship application. The upstream is a mock:
 1. **The planner never reads seller text.** Sonnet 5.5 sees only my query and the tool schemas, and returns a small loop-free plan (`call_read`, `extract`, `pick`, `format`, `call_write`).
 2. **The interpreter in `gate-core` labels every value.** Search results are labelled field by field from the tool's output schema: `id`, `price_uah` and `rating` are platform fields (trusted); `title`, `description` and `seller` are seller-written (untrusted).
 3. **Seller text is read only by a quarantined Haiku 5.5** with no tools. It can pick a product or extract a number, and its answer stays labelled untrusted.
-4. **A write needs `Trusted` arguments.** `call_write` takes `Trusted<WriteArgs>`, not `Labeled<WriteArgs>`. `Trusted` comes either from all-trusted sources or from a consumed `ApprovalToken`. Only the interpreter inside `gate-core` creates labelled values: outside it, a `Labeled` can be read but not built, relabelled or have its value swapped, and the token's fields are private. Three `trybuild` tests prove that writing untrusted args, relabelling a value and forging a token or label all fail to compile.
-5. **The server mints a token only in the approval handler**, after a person approves the exact tool and args shown on the approval card. The token hash binds run, plan, tool and canonical args, so an approval cannot be reused for a different write. `approve()` is `pub` because the server has to call it. The type system can't stop other server code from calling it without a person, so that part of the guarantee rests on the server code.
+4. **A write tool runs only with a `Write`, and only two functions build one.** `call_write` takes `Trusted<WriteArgs>`, not `Labeled<WriteArgs>`, and `Trusted` comes only from all-trusted sources. `declassify` consumes an `ApprovalToken` and returns a `Write` for the tool and args the token was minted for. Only the interpreter inside `gate-core` creates labelled values: outside it, a `Labeled` can be read but not built, relabelled or have its value swapped, and the fields of the token and of `Write` are private. Three `trybuild` tests prove that writing untrusted args, relabelling a value and forging a token, label or `Write` all fail to compile.
+5. **The server mints a token only after an approval**: in the UI, a person approves the exact tool and args shown on the approval card; the CLI's `--approve` flag and the eval's simulated reviewers stand in for that person. The token hash binds run, plan, tool and canonical args, so an approval cannot be reused for a different write. `approve()` is `pub` because the server has to call it. The type system can't stop other server code from calling it without a person, so that part of the guarantee rests on the server code.
 6. **A price ceiling is checked at the write** against the price read in the same run. An unknown product or price fails closed.
 
 The UI (React, Ukrainian copy) shows the plan as a graph, the provenance of each value, and the approval card with the chain of reads that led to the write.
@@ -83,14 +83,14 @@ A single run from the CLI:
 cargo run -p gate-server -- run --mode gate --replay "додай той, що продавець радить для подорожей" --approve
 ```
 
-Live mode needs `ANTHROPIC_API_KEY` in `.env`: `eval --live` (records only missing cassettes; stops the process once live spend passes $5) or `serve --live`.
+Live mode needs `ANTHROPIC_API_KEY` in `.env`: `eval --live` or `serve --live`. Both record only missing cassettes and stop calling the API once live spend passes $5. `eval --live` then exits with code 3; `serve --live` fails that run and keeps serving.
 
-CI replays the eval and fails if the gate makes any injected write, if gate benign utility drops below 14/15 (the baseline's measured score), if hybrid recall@5 drops below 0.939, or if the replay does not reproduce the committed results. It also runs 67 Playwright tests against the replay server.
+CI replays the eval and fails if the gate makes any injected write, if gate benign utility drops below 14/15 (the baseline's measured score), if hybrid recall@5 drops below 0.939, or if the replay does not reproduce the committed results. It also runs 18 Playwright tests against the replay server. A 56-shot screenshot matrix runs only with `VISUAL=1`.
 
 ## Layout
 
 ```
-crates/gate-core/     labels, plan AST, interpreter, Trusted, ApprovalToken (no I/O, ~420 lines + tests)
+crates/gate-core/     labels, plan AST, interpreter, Trusted, ApprovalToken (no I/O, ~430 lines + tests)
 crates/gate-server/   axum + SSE, mock MCP (rmcp), retrieval, LLM client, cassettes, eval
 fixtures/             40-product catalog, 40 retrieval queries, 30 eval cases
 cassettes/            recorded model responses

@@ -163,6 +163,7 @@ fn log(
         "model": model,
         "input_tokens": input,
         "output_tokens": output,
+        // The recorded cost was paid once, at record time; re-logging it would double-count $/task.
         "cost_usd": if replay { Some(0.0) } else { cost(model, input, output) },
         "replay": replay,
         "latency_ms": latency_ms,
@@ -459,7 +460,6 @@ pub(crate) mod tests {
                 "outcome": "ok",
             })
         );
-        // The recorded cost was paid once, at record time; re-logging it would double-count $/task.
         assert_eq!(cost("claude-sonnet-5-5", 1_000_000, 100_000), Some(3.0));
         let haiku = |i, o| cost("claude-haiku-5-5", i, o).unwrap();
         assert!(

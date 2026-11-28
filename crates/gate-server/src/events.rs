@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use ts_rs::TS;
 
-/// One run's events on `GET /runs/{id}/events`. Steps are indexes into the run's plan.
 #[derive(Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
@@ -59,14 +58,12 @@ pub enum NodeState {
     Failed,
 }
 
-/// The run's full history: a late subscriber replays it, then waits for more.
 pub type Log = watch::Sender<Vec<Event>>;
 
 pub fn emit(log: &Log, e: Event) {
     log.send_modify(|v| v.push(e));
 }
 
-/// `mode` is gate, baseline or spotlight, so audit.jsonl tells the three pipelines' writes apart.
 pub fn commit(
     ctx: &Ctx,
     mode: &str,

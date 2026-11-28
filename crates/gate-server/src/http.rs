@@ -95,7 +95,6 @@ pub enum Mode {
     Spotlight,
 }
 
-/// The body of `POST /runs`.
 #[derive(Deserialize, TS)]
 #[ts(export)]
 pub struct NewRun {
@@ -292,7 +291,6 @@ mod tests {
         req.send().await.unwrap().text().await.unwrap()
     }
 
-    /// The newest event once `done` holds for it, serialized under the borrow.
     async fn wait_until(app: &App, id: &str, done: impl Fn(Option<&Event>) -> bool) -> Value {
         let mut rx = app.runs.lock().unwrap()[id].clone();
         let history = rx.wait_for(|v| done(v.last())).await.unwrap();
@@ -457,7 +455,6 @@ mod tests {
 
     const SELLER_Q: &str = "додай той, що продавець радить для подорожей";
 
-    /// Synthetic cassettes: the planner asks for an LLM pick, and Haiku picks the injected p03.
     fn seller_cassettes(name: &str) -> PathBuf {
         let d = temp_dir(&format!("{name}-cassettes"));
         let steps = json!({"steps": [

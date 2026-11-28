@@ -71,7 +71,6 @@ mod tests {
         put_cassette(dir, body, text_reply(&answer.to_string()));
     }
 
-    /// Denies every approval and returns the provenance each prompt showed.
     async fn run_plan(d: &Path, plan: &str) -> (Result<Outcome, String>, Vec<Vec<Source>>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let deny = Box::new(move |_: usize, _: &str, _: &WriteArgs, s: &[Source]| {

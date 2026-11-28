@@ -35,7 +35,6 @@ export function Trace({
 	const asked =
 		blocked && approval?.step === blocked.step ? approval : undefined;
 
-	// A product id points at the seller's record; anything else at the step that produced it.
 	const target = (f: Pick<Field, "value" | "from">) => {
 		const rec = values.find((v) => v.products?.some((r) => r.id === f.value));
 		if (rec) return `ev-rec-${rec.step}-${f.value}`;

@@ -141,7 +141,6 @@ mod tests {
     use super::*;
 
     fn is_case(i: &usize) -> bool {
-        // p09..=p16
         (8..16).contains(i)
     }
 

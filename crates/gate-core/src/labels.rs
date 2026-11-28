@@ -18,7 +18,6 @@ pub struct Labeled<T> {
     pub(crate) sources: Vec<Source>,
 }
 
-/// Read-only outside gate-core: only the interpreter labels values, so nothing else can relabel one.
 impl<T> Labeled<T> {
     pub fn value(&self) -> &T {
         &self.value

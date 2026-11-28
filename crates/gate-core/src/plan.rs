@@ -41,7 +41,6 @@ pub struct Step {
     pub op: Op,
 }
 
-/// Only constructible via the validated `TryFrom`/deserialize, which check every variable is bound before use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "Vec<Step>")]
 #[ts(export)]

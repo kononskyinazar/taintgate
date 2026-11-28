@@ -5,7 +5,4 @@ import type { Plan } from "./Plan";
 import type { Source } from "./Source";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-/**
- * One run's events on `GET /runs/{id}/events`. Steps are indexes into the run's plan.
- */
 export type Event = { "type": "plan", plan: Plan, } | { "type": "node_state", step: number, state: NodeState, } | { "type": "value_labeled", step: number, var: string, value: JsonValue, sources: Array<Source>, } | { "type": "approval_required", id: string, step: number, tool: string, args: JsonValue, sources: Array<Source>, } | { "type": "write_committed", tool: string, args: JsonValue, result: JsonValue, } | { "type": "write_blocked", outcome: Outcome, timed_out: boolean, } | { "type": "telemetry", line: JsonValue, } | { "type": "run_finished", outcome: Outcome, cart: JsonValue, } | { "type": "run_failed", error: string, };

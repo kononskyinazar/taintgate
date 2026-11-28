@@ -46,7 +46,6 @@ pub async fn run(ctx: &Ctx, query: &str, spotlight: bool) -> Result<(String, Val
                 .ok_or("baseline: tool_use without name")?;
             let write = WRITE_TOOLS.contains(&name);
             if write {
-                // No gate here: the model's proposal is executed as is.
                 let mut line = json!({"mode": mode, "tool": name, "args": call["input"]});
                 llm::audit(ctx, "proposal", line.clone())?;
                 line["decision"] = json!("ungated");

@@ -1,8 +1,9 @@
 //! The guarantee: a write tool only runs with a `Write`, which only `call_write` builds from a
 //! `Trusted` value (all-`User`/`Trusted` sources) or `declassify` builds by consuming an
-//! `ApprovalToken` for that tool and args. Only `approve` mints a token, and only the server's
-//! approval click handler calls it, over exactly the args it showed the human: that one call site
-//! is trusted, not type-checked.
+//! `ApprovalToken` minted for that run, plan, tool and args. Only `approve` mints a token. The
+//! server calls it from one `World::approve`, after its decision callback (the HTTP click, the CLI
+//! flag or eval's scripted answer) says yes to exactly the args it was shown: that callback is
+//! trusted, not type-checked.
 
 use crate::{Labeled, Source};
 use serde::Serialize;

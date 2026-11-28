@@ -8,10 +8,8 @@ import { evalResponse, event, runResponse } from "./schema";
 export type RunEvent = z.infer<typeof event>;
 export type { NewRun };
 
-/** POST /approvals answered 409: the id is unknown, already decided, or its run timed out. */
 export class StaleApproval extends Error {}
 
-/** POST /runs answered 400; the message is the server's own Ukrainian explanation. */
 export class BadRequest extends Error {}
 
 async function call(url: string, body?: object) {
@@ -68,7 +66,6 @@ export function useRun(id: string | undefined) {
 			try {
 				const e = event.parse(JSON.parse(m.data));
 				events.push(e);
-				// deriveRun parses the inner shapes (products, cart, write args, telemetry) and throws on a mismatch.
 				setRun(deriveRun(events));
 				// The server closes the stream when the run ends; left open, EventSource reconnects forever.
 				if (e.type === "run_finished" || e.type === "run_failed")

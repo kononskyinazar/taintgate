@@ -116,7 +116,6 @@ const evalResults = z.object({
 	),
 });
 
-// GET /eval sends null for a results file that hasn't been written yet.
 export const evalResponse = z.object({
 	retrieval: z
 		.object({ n_queries: z.number(), bm25: metrics, hybrid: metrics })

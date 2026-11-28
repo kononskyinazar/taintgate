@@ -58,7 +58,6 @@ export type GraphNode = {
 	value?: Labeled;
 	fields: Field[];
 };
-/** `origin` is undefined until the producer's value exists. */
 type GraphEdge = { from: number; to: number; origin?: Origin };
 export type Link = {
 	key: string;

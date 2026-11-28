@@ -24,7 +24,6 @@ pub(crate) fn label_record(schema: &Value, tool: &str, record: &Value, record_id
         .collect()
 }
 
-/// The quarantined LLM's output is only as trusted as everything it read.
 pub(crate) fn extract<T, U>(input: &Labeled<T>, value: U) -> Labeled<U> {
     Labeled { value, sources: input.sources.clone() }
 }

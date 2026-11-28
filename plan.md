@@ -74,7 +74,7 @@ mono intern/
 - Verify: `rustc --version && cargo --version && node --version && pnpm --version`
 
 ### P0-02 Workspace skeleton
-- AC: workspace with `gate-core` and `gate-server` compiles; `gate-server` prints `ok` on `--help`.
+- AC: workspace with `gate-core` and `gate-server` compiles; `gate-server` prints `ok` on `--help` (later: prints usage).
 - Verify: `cargo build --workspace && cargo run -p gate-server -- --help`
 
 ### P0-03 Frontend skeleton

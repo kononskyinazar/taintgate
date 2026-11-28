@@ -6,7 +6,6 @@ use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, W
 use rmcp::model::Tool;
 use serde_json::{json, Value};
 
-/// The human's decision on a write that touched untrusted data: plan step, tool, exact args, provenance.
 /// `None` means nobody answered in time.
 pub type Approve = Box<dyn FnMut(usize, &str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
 
