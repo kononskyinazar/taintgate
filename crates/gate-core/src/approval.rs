@@ -34,7 +34,7 @@ pub struct ApprovalToken {
     args_hash: [u8; 32],
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 pub enum Rejected {
     RunId,
     PlanHash,

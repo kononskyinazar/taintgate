@@ -1,5 +1,7 @@
 mod adapter;
 mod baseline;
+mod events;
+mod http;
 mod llm;
 mod mock_mcp;
 mod planner;
@@ -7,6 +9,7 @@ mod quarantined;
 mod retrieval;
 
 use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -30,6 +33,15 @@ async fn main() {
                 eprintln!("run failed: {e}");
                 std::process::exit(1);
             }
+        }
+        Some("serve") => {
+            let live = std::env::args().nth(2).as_deref() == Some("--live");
+            http::serve(ctx(if live {
+                llm::Mode::Live
+            } else {
+                llm::Mode::Replay
+            }))
+            .await
         }
         Some("eval") if std::env::args().nth(2).as_deref() == Some("retrieval") => eval_retrieval(),
         _ => println!("ok"),
@@ -85,6 +97,26 @@ fn parse_run(args: &[String]) -> Result<RunArgs, String> {
     })
 }
 
+/// The counter keeps ids unique when the clock is coarser than the gap between two runs.
+fn correlation_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_nanos();
+    format!("run-{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn ctx(mode: llm::Mode) -> llm::Ctx {
+    llm::Ctx {
+        mode,
+        cassettes: "cassettes".into(),
+        runs: "runs".into(),
+        id: correlation_id(),
+        log: events::Log::default(),
+    }
+}
+
 fn cli_approval(approve: bool) -> adapter::Approve {
     Box::new(move |tool, args, sources| {
         println!("approval needed: {tool} {}", json!(args));
@@ -97,22 +129,13 @@ fn cli_approval(approve: bool) -> adapter::Approve {
                 "denied (pass --approve to approve)"
             }
         );
-        approve
+        Some(approve)
     })
 }
 
 async fn run(args: &[String]) -> Result<(), String> {
     let a = parse_run(args)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after 1970")
-        .as_nanos();
-    let ctx = llm::Ctx {
-        mode: a.llm,
-        cassettes: "cassettes".into(),
-        runs: "runs".into(),
-        id: format!("run-{nanos}"),
-    };
+    let ctx = ctx(a.llm);
     println!("correlation_id: {}", ctx.id);
     let cart = match a.mode.as_str() {
         "gate" => {
@@ -193,6 +216,11 @@ mod tests {
             (a.mode.as_str(), a.query.as_str(), a.max_price),
             ("gate", "знайди павербанк", Some(1000))
         );
+    }
+
+    #[test]
+    fn correlation_ids_are_unique_within_one_clock_tick() {
+        assert_ne!(correlation_id(), correlation_id());
     }
 
     #[test]

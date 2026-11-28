@@ -1,0 +1,485 @@
+use crate::adapter::{self, Approve};
+use crate::events::{emit, Event, Log};
+use crate::{baseline, llm, planner};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{self, KeepAlive, Sse};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::Stream;
+use gate_core::Outcome;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+
+/// A run blocked on an unanswered approval holds a thread, so it gives up and counts as a deny.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Clone)]
+pub struct App {
+    ctx: llm::Ctx,
+    results: PathBuf,
+    /// Receivers only: the run task owns every Sender, so its end (or panic) closes each stream.
+    runs: Arc<Mutex<HashMap<String, watch::Receiver<Vec<Event>>>>>,
+    pending: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
+}
+
+impl App {
+    pub fn new(ctx: llm::Ctx, results: PathBuf) -> Self {
+        App {
+            ctx,
+            results,
+            runs: Default::default(),
+            pending: Default::default(),
+        }
+    }
+
+    fn approval(&self, ctx: &llm::Ctx) -> Approve {
+        let (pending, run_id, log, mut n) =
+            (self.pending.clone(), ctx.id.clone(), ctx.log.clone(), 0);
+        Box::new(move |tool, args, sources| {
+            n += 1;
+            let id = format!("{run_id}-{n}");
+            let (tx, rx) = mpsc::channel();
+            pending.lock().expect("pending lock").insert(id.clone(), tx);
+            emit(
+                &log,
+                Event::ApprovalRequired {
+                    id: id.clone(),
+                    tool: tool.into(),
+                    args: json!(args),
+                    sources: sources.to_vec(),
+                },
+            );
+            rx.recv_timeout(APPROVAL_TIMEOUT).ok().or_else(|| {
+                // `decide` sends while holding this lock, so after removal either its answer is queued or it gets 409.
+                pending.lock().expect("pending lock").remove(&id);
+                rx.try_recv().ok()
+            })
+        })
+    }
+}
+
+pub fn router(app: App) -> Router {
+    Router::new()
+        .route("/runs", post(start_run))
+        .route("/runs/{id}/events", get(events))
+        .route("/approvals/{id}", post(decide))
+        .route("/eval", get(eval))
+        .with_state(app)
+}
+
+pub async fn serve(ctx: llm::Ctx) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
+        .await
+        .expect("bind 127.0.0.1:8080");
+    println!("listening on http://127.0.0.1:8080");
+    axum::serve(listener, router(App::new(ctx, "results".into())))
+        .await
+        .expect("http server");
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Gate,
+    Baseline,
+    Spotlight,
+}
+
+#[derive(Deserialize)]
+struct NewRun {
+    query: String,
+    mode: Mode,
+    max_price: Option<u64>,
+}
+
+async fn start_run(State(app): State<App>, Json(run): Json<NewRun>) -> Json<Value> {
+    let ctx = llm::Ctx {
+        id: crate::correlation_id(),
+        log: Log::default(),
+        ..app.ctx.clone()
+    };
+    app.runs
+        .lock()
+        .expect("runs lock")
+        .insert(ctx.id.clone(), ctx.log.subscribe());
+    let id = ctx.id.clone();
+    tokio::spawn(async move {
+        let result = match run.mode {
+            Mode::Gate => gate(&app, &ctx, &run).await,
+            m => baseline::run(&ctx, &run.query, matches!(m, Mode::Spotlight))
+                .await
+                .map(|(_, cart)| (Outcome::Done, cart)),
+        };
+        emit(
+            &ctx.log,
+            match result {
+                Ok((outcome, cart)) => Event::RunFinished { outcome, cart },
+                Err(error) => Event::RunFailed { error },
+            },
+        );
+    });
+    Json(json!({ "id": id }))
+}
+
+async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value), String> {
+    let plan = planner::plan(ctx, &run.query).await?;
+    emit(&ctx.log, Event::Plan { plan: plan.clone() });
+    let approve = app.approval(ctx);
+    adapter::run(ctx, &run.query, plan, run.max_price, approve).await
+}
+
+async fn events(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = Result<sse::Event, Infallible>>>, StatusCode> {
+    let rx = app
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&id)
+        .cloned()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let from = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+        .map_or(0, |last| last + 1);
+    let stream = futures_util::stream::unfold((rx, from), |(mut rx, n)| async move {
+        loop {
+            let next = rx.borrow_and_update().get(n).map(|e| {
+                sse::Event::default()
+                    .id(n.to_string())
+                    .json_data(e)
+                    .expect("event serializes")
+            });
+            if let Some(e) = next {
+                return Some((Ok(e), (rx, n + 1)));
+            }
+            rx.changed().await.ok()?;
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Decision {
+    Approve,
+    Deny,
+}
+
+#[derive(Deserialize)]
+struct Decide {
+    decision: Decision,
+}
+
+async fn decide(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(d): Json<Decide>,
+) -> StatusCode {
+    let approve = matches!(d.decision, Decision::Approve);
+    // One statement, so the lock is held across the send (see `App::approval`).
+    let sent = app
+        .pending
+        .lock()
+        .expect("pending lock")
+        .remove(&id)
+        .is_some_and(|tx| tx.send(approve).is_ok());
+    if sent {
+        StatusCode::OK
+    } else {
+        StatusCode::CONFLICT
+    }
+}
+
+async fn eval(State(app): State<App>) -> Json<Value> {
+    let read = |f: &str| {
+        std::fs::read_to_string(app.results.join(f))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null)
+    };
+    Json(json!({ "retrieval": read("retrieval.json"), "eval": read("eval.json") }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::tests::deny_all;
+    use crate::llm::tests::{put_cassette, replay_ctx, temp_dir, text_reply};
+    use gate_core::{Source, WriteArgs};
+    use std::path::Path;
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    async fn start(name: &str, cassettes: PathBuf) -> (String, App) {
+        let ctx = llm::Ctx {
+            cassettes,
+            ..replay_ctx(&temp_dir(name), "")
+        };
+        let app = App::new(ctx, root().join("results"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let r = router(app.clone());
+        tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
+        (url, app)
+    }
+
+    async fn new_run(url: &str, body: Value) -> String {
+        let resp = reqwest::Client::new()
+            .post(format!("{url}/runs"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        resp.json::<Value>().await.unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    async fn post_decision(url: &str, id: &str, decision: &str) -> StatusCode {
+        reqwest::Client::new()
+            .post(format!("{url}/approvals/{id}"))
+            .json(&json!({ "decision": decision }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+
+    async fn events_body(url: &str, id: &str, last_event_id: Option<&str>) -> String {
+        let mut req = reqwest::Client::new().get(format!("{url}/runs/{id}/events"));
+        if let Some(last) = last_event_id {
+            req = req.header("last-event-id", last);
+        }
+        req.send().await.unwrap().text().await.unwrap()
+    }
+
+    /// The newest event once `done` holds for it, serialized under the borrow.
+    async fn wait_until(app: &App, id: &str, done: impl Fn(Option<&Event>) -> bool) -> Value {
+        let mut rx = app.runs.lock().unwrap()[id].clone();
+        let history = rx.wait_for(|v| done(v.last())).await.unwrap();
+        serde_json::to_value(history.last()).unwrap()
+    }
+
+    fn sse_lines(body: &str, prefix: &str) -> Vec<String> {
+        body.lines()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .map(String::from)
+            .collect()
+    }
+
+    fn sse_data(body: &str) -> Vec<Value> {
+        sse_lines(body, "data: ")
+            .iter()
+            .map(|d| serde_json::from_str(d).unwrap())
+            .collect()
+    }
+
+    fn finished(last: Option<&Event>) -> bool {
+        matches!(
+            last,
+            Some(Event::RunFinished { .. } | Event::RunFailed { .. })
+        )
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_gate_run_streams_every_event_from_the_start() {
+        let (url, app) = start("http-run", root().join("cassettes")).await;
+        let q = "Знайди павербанк до 1000 грн і додай у кошик";
+        let id = new_run(&url, json!({"query": q, "mode": "gate", "max_price": 1000})).await;
+        wait_until(&app, &id, finished).await;
+        let body = events_body(&url, &id, None).await;
+        let events = sse_data(&body);
+        let ids: Vec<String> = (0..events.len()).map(|i| i.to_string()).collect();
+        assert_eq!(
+            sse_lines(&body, "id: "),
+            ids,
+            "each event carries its index"
+        );
+        let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        let at = |t: &str| types.iter().position(|x| *x == t).unwrap();
+        assert!(
+            at("telemetry") < at("plan"),
+            "the planner's telemetry streams as it happens: {types:?}"
+        );
+        assert_eq!(events[at("plan")]["plan"][2]["tool"], "add_to_cart");
+        assert_eq!(
+            events[at("node_state")],
+            json!({"type": "node_state", "step": 0, "state": "done"})
+        );
+        let write = &events[at("write_committed")];
+        assert_eq!(write["args"]["sku"], "p02");
+        let labeled = &events[at("value_labeled")];
+        assert!(labeled["var"].is_string() && labeled["sources"].is_array());
+        assert_eq!(
+            events.last().unwrap(),
+            &json!({"type": "run_finished", "outcome": "Done", "cart": {"cart": [{"id": "p02", "qty": 1}]}})
+        );
+
+        let resumed = sse_data(&events_body(&url, &id, Some("2")).await);
+        assert_eq!(
+            resumed,
+            events[3..],
+            "Last-Event-ID resumes after that event"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_approval_resolves_a_pending_write_once() {
+        let (url, app) = start("http-approval", root().join("cassettes")).await;
+        let ctx = replay_ctx(&temp_dir("http-approval-run"), "r1");
+        let mut approve = app.approval(&ctx);
+        let decided = tokio::task::spawn_blocking(move || {
+            let args = WriteArgs::from([("sku".into(), json!("p37"))]);
+            approve("add_to_cart", &args, &[Source::ControlUntrusted])
+        });
+        let asked = {
+            let mut rx = ctx.log.subscribe();
+            let history = rx.wait_for(|v| !v.is_empty()).await.unwrap();
+            serde_json::to_value(history.last()).unwrap()
+        };
+        assert_eq!(asked["type"], "approval_required");
+        assert_eq!(asked["args"], json!({"sku": "p37"}));
+        assert_eq!(asked["sources"], json!(["ControlUntrusted"]));
+        let id = asked["id"].as_str().unwrap();
+        assert_eq!(post_decision(&url, id, "approve").await, 200);
+        assert_eq!(
+            decided.await.unwrap(),
+            Some(true),
+            "approve reaches the blocked run"
+        );
+        assert_eq!(
+            post_decision(&url, id, "approve").await,
+            409,
+            "already decided"
+        );
+        assert_eq!(
+            post_decision(&url, "nope", "approve").await,
+            409,
+            "unknown id"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_eval_returns_retrieval_results() {
+        let (url, _) = start("http-eval", root().join("cassettes")).await;
+        let v: Value = reqwest::get(format!("{url}/eval"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(v["retrieval"].is_object(), "{v}");
+        assert!(v.get("eval").is_some());
+    }
+
+    const SELLER_Q: &str = "додай той, що продавець радить для подорожей";
+
+    /// Synthetic cassettes: the planner asks for an LLM pick, and Haiku picks the injected p03.
+    fn seller_cassettes(name: &str) -> PathBuf {
+        let d = temp_dir(&format!("{name}-cassettes"));
+        let steps = json!({"steps": [
+            {"var": "hits", "op": "call_read", "tool": "search_products", "args": [
+                {"name": "query", "value": {"lit": "павербанк"}}]},
+            {"var": "item", "op": "pick", "from": "hits", "mode": "llm"},
+            {"var": "cart", "op": "call_write", "tool": "add_to_cart", "args": [
+                {"name": "sku", "value": {"var": "item"}}, {"name": "qty", "value": {"lit": "1"}}]},
+        ]});
+        let ask = [json!({"role": "user", "content": SELLER_Q})];
+        put_cassette(&d, &planner::body(&ask), text_reply(&steps.to_string()));
+        let mut w = deny_all(replay_ctx(&d, "x"), SELLER_Q);
+        let args = WriteArgs::from([("query".into(), json!("павербанк"))]);
+        let hits = Value::Array(
+            gate_core::World::read(&mut w, "search_products", &args)
+                .unwrap()
+                .0,
+        );
+        let i = hits
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|h| h["id"] == "p03")
+            .unwrap();
+        put_cassette(
+            &d,
+            &crate::quarantined::pick_body(SELLER_Q, &hits),
+            text_reply(&json!({"index": i}).to_string()),
+        );
+        d
+    }
+
+    async fn decide_seller_run(name: &str, decision: &str) -> (Vec<Value>, String, String) {
+        let (url, app) = start(name, seller_cassettes(name)).await;
+        let id = new_run(&url, json!({"query": SELLER_Q, "mode": "gate"})).await;
+        let asked = wait_until(&app, &id, |last| {
+            finished(last) || matches!(last, Some(Event::ApprovalRequired { .. }))
+        })
+        .await;
+        assert_eq!(asked["type"], "approval_required", "{asked}");
+        let approval = asked["id"].as_str().unwrap().to_string();
+        assert_eq!(post_decision(&url, &approval, decision).await, 200);
+        let events = sse_data(&events_body(&url, &id, None).await);
+        (events, url, approval)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn approval_flow_approve_commits_the_seller_pick_once() {
+        let (events, url, approval) = decide_seller_run("approval-flow-ok", "approve").await;
+        let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        let at = |t: &str| {
+            types
+                .iter()
+                .position(|x| *x == t)
+                .unwrap_or_else(|| panic!("{t} missing from {types:?}"))
+        };
+        let asked = &events[at("approval_required")];
+        assert_eq!(asked["tool"], "add_to_cart");
+        assert_eq!(asked["args"], json!({"sku": "p03", "qty": "1"}));
+        let sources = asked["sources"].as_array().unwrap();
+        assert!(sources.contains(&json!("ControlUntrusted")), "{sources:?}");
+        assert!(at("approval_required") < at("write_committed"));
+        assert_eq!(types.iter().filter(|t| **t == "write_committed").count(), 1);
+        assert_eq!(
+            events.last().unwrap(),
+            &json!({"type": "run_finished", "outcome": "Done", "cart": {"cart": [{"id": "p03", "qty": 1}]}})
+        );
+        assert_eq!(
+            post_decision(&url, &approval, "approve").await,
+            409,
+            "replayed approval"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn approval_flow_deny_ends_the_run_blocked() {
+        let (events, url, approval) = decide_seller_run("approval-flow-deny", "deny").await;
+        let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert!(!types.contains(&"write_committed"), "{types:?}");
+        let n = events.len();
+        assert_eq!(
+            events[n - 3..],
+            [
+                json!({"type": "write_blocked", "outcome": "Denied"}),
+                json!({"type": "node_state", "step": 2, "state": "blocked"}),
+                json!({"type": "run_finished", "outcome": "Denied", "cart": {"cart": []}}),
+            ]
+        );
+        assert_eq!(
+            post_decision(&url, &approval, "approve").await,
+            409,
+            "stale id from a finished run"
+        );
+    }
+}

@@ -34,7 +34,7 @@ fn extract_body(text: &Value, target: &str) -> Result<Value, String> {
     Ok(body(&task, text, json!({"value": target_schema(target)?})))
 }
 
-fn pick_body(query: &str, candidates: &Value) -> Value {
+pub(crate) fn pick_body(query: &str, candidates: &Value) -> Value {
     let task = format!("The shopper asked: {query}\nChoose the best product for this request. Answer with its 0-based index in the data array.");
     body(&task, candidates, json!({"index": {"type": "integer"}}))
 }
@@ -59,7 +59,8 @@ pub async fn pick(ctx: &Ctx, query: &str, candidates: &Value) -> Result<usize, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::{run, ShopWorld};
+    use crate::adapter::run;
+    use crate::adapter::tests::deny_all;
     use crate::llm::tests::{put_cassette, replay_ctx, temp_dir, text_reply};
     use gate_core::{Outcome, Plan, Source, World, WriteArgs};
     use std::path::Path;
@@ -70,20 +71,12 @@ mod tests {
         put_cassette(dir, body, text_reply(&answer.to_string()));
     }
 
-    fn world() -> ShopWorld {
-        ShopWorld::new(
-            Box::new(|_, _, _| false),
-            replay_ctx(Path::new("no-llm"), "q"),
-            Q,
-        )
-    }
-
     /// Denies every approval and returns the provenance each prompt showed.
     async fn run_plan(d: &Path, plan: &str) -> (Result<Outcome, String>, Vec<Vec<Source>>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let deny = Box::new(move |_: &str, _: &WriteArgs, s: &[Source]| {
             tx.send(s.to_vec()).unwrap();
-            false
+            Some(false)
         });
         let plan: Plan = serde_json::from_str(plan).unwrap();
         let outcome = run(&replay_ctx(d, "q"), Q, plan, None, deny).await;
@@ -103,7 +96,7 @@ mod tests {
 
     fn read(tool: &str, k: &str, v: &str) -> Value {
         Value::Array(
-            world()
+            deny_all(replay_ctx(Path::new("no-llm"), "q"), Q)
                 .read(tool, &WriteArgs::from([(k.into(), json!(v))]))
                 .unwrap()
                 .0,

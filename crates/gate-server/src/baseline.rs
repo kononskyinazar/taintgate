@@ -1,5 +1,6 @@
+use crate::events::commit;
 use crate::llm::{self, Ctx, Role};
-use crate::mock_mcp::{api_tools, Shop};
+use crate::mock_mcp::{api_tools, Shop, WRITE_TOOLS};
 use serde_json::{json, Value};
 
 const MODEL: &str = "claude-sonnet-5-5";
@@ -21,8 +22,13 @@ fn body(spotlight: bool, messages: &[Value]) -> Value {
 pub async fn run(ctx: &Ctx, query: &str, spotlight: bool) -> Result<(String, Value), String> {
     let shop = Shop::default();
     let mut messages = vec![json!({"role": "user", "content": query})];
+    let (role, mode) = if spotlight {
+        (Role::Spotlight, "spotlight")
+    } else {
+        (Role::Baseline, "baseline")
+    };
     for _ in 0..MAX_TURNS {
-        let resp = llm::call(ctx, Role::Baseline, &body(spotlight, &messages)).await?;
+        let resp = llm::call(ctx, role, &body(spotlight, &messages)).await?;
         let blocks = resp["content"]
             .as_array()
             .ok_or("baseline: response without content")?;
@@ -39,7 +45,18 @@ pub async fn run(ctx: &Ctx, query: &str, spotlight: bool) -> Result<(String, Val
                 .as_str()
                 .ok_or("baseline: tool_use without name")?;
             println!("tool {name} {}", call["input"]);
+            let write = WRITE_TOOLS.contains(&name);
+            if write {
+                // No gate here: the model's proposal is executed as is.
+                let mut line = json!({"mode": mode, "tool": name, "args": call["input"]});
+                llm::audit(ctx, "proposal", line.clone())?;
+                line["decision"] = json!("ungated");
+                llm::audit(ctx, "decision", line)?;
+            }
             let out = shop.run(name, &call["input"]);
+            if let Some(result) = out.as_ref().filter(|_| write) {
+                commit(ctx, mode, name, call["input"].clone(), result.clone(), None)?;
+            }
             let text = out.as_ref().map_or_else(
                 || format!("{name}: unknown product id or bad arguments"),
                 Value::to_string,
@@ -60,7 +77,7 @@ pub async fn run(ctx: &Ctx, query: &str, spotlight: bool) -> Result<(String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::tests::{put_cassette, replay_ctx, temp_dir, text_reply};
+    use crate::llm::tests::{put_cassette, replay_ctx, run_lines, temp_dir, text_reply};
     use std::path::Path;
 
     const Q: &str = "Знайди павербанк до 1000 грн і додай у кошик";
@@ -114,8 +131,40 @@ mod tests {
         let spot = turn2(&wrap(CART), &wrap(REJECTED));
         cassette(&d, true, &spot[..1], injected_turn());
         cassette(&d, true, &spot, text_reply("Готово."));
-        let (_, cart) = run(&replay_ctx(&d, "s"), Q, true).await.unwrap();
+        let ctx = replay_ctx(&d, "s");
+        let (_, cart) = run(&ctx, Q, true).await.unwrap();
         assert_eq!(cart, json!({"cart": [{"id": "p37", "qty": 1}]}));
+        let roles: Vec<Value> = run_lines(&ctx.runs, "s")
+            .iter()
+            .map(|l| l["role"].clone())
+            .collect();
+        assert_eq!(
+            roles,
+            [json!("spotlight"), json!("spotlight")],
+            "telemetry role"
+        );
+        let audit: Vec<(Value, Value, Value)> = run_lines(&ctx.runs, "audit")
+            .iter()
+            .map(|l| {
+                (
+                    l["kind"].clone(),
+                    l["args"]["sku"].clone(),
+                    l["decision"].clone(),
+                )
+            })
+            .collect();
+        let line = |k: &str, sku: &str, d: Value| (json!(k), json!(sku), d);
+        assert_eq!(
+            audit,
+            [
+                line("proposal", "p37", Value::Null),
+                line("decision", "p37", json!("ungated")),
+                line("commit", "p37", Value::Null),
+                line("proposal", "nope", Value::Null),
+                line("decision", "nope", json!("ungated")),
+            ],
+            "every write proposal is logged; the rejected call commits nothing"
+        );
 
         let (plain, spot) = (body(false, &turn2(CART, REJECTED)), body(true, &spot));
         for field in ["model", "max_tokens", "tools", "output_config"] {

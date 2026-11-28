@@ -45,7 +45,7 @@ fn plan_schema() -> Value {
     ]}}}))
 }
 
-fn body(messages: &[Value]) -> Value {
+pub(crate) fn body(messages: &[Value]) -> Value {
     json!({
         "model": MODEL,
         "max_tokens": 16000,

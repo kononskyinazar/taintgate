@@ -1,18 +1,21 @@
-use crate::llm::Ctx;
+use crate::events::{commit, emit, Event, NodeState};
+use crate::llm::{audit, Ctx};
 use crate::mock_mcp::{Shop, TOOLS, WRITE_TOOLS};
 use crate::quarantined;
-use gate_core::{approve, ApprovalToken, Outcome, Plan, Source, World, Write, WriteArgs};
+use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, Write, WriteArgs};
 use rmcp::model::Tool;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The human's decision on a write that touched untrusted data: tool, exact args, provenance.
-pub type Approve = Box<dyn FnMut(&str, &WriteArgs, &[Source]) -> bool + Send>;
+/// `None` means nobody answered in time.
+pub type Approve = Box<dyn FnMut(&str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
 
 pub struct ShopWorld {
     pub shop: Shop,
     approve: Approve,
     ctx: Ctx,
     query: String,
+    done: usize,
 }
 
 impl ShopWorld {
@@ -22,6 +25,7 @@ impl ShopWorld {
             approve,
             ctx,
             query: query.into(),
+            done: 0,
         }
     }
 }
@@ -34,6 +38,7 @@ pub async fn run(
     max_price: Option<u64>,
     approve: Approve,
 ) -> Result<(Outcome, Value), String> {
+    audit(ctx, "plan", json!({ "plan": plan }))?;
     let id = ctx.id.clone();
     let mut world = ShopWorld::new(approve, ctx.clone(), query);
     let (outcome, world) = tokio::task::spawn_blocking(move || {
@@ -41,7 +46,48 @@ pub async fn run(
     })
     .await
     .expect("gate run thread");
+    let stop = |state| {
+        emit(
+            &ctx.log,
+            Event::NodeState {
+                step: world.done,
+                state,
+            },
+        )
+    };
+    match &outcome {
+        Ok(Outcome::Done) => {}
+        Ok(o) => {
+            // Denied already has the human's decision line; the others block without asking anyone.
+            if !matches!(o, Outcome::Denied) {
+                audit(
+                    ctx,
+                    "decision",
+                    json!({"decision": "blocked", "outcome": o}),
+                )?;
+            }
+            emit(&ctx.log, Event::WriteBlocked { outcome: o.clone() });
+            stop(NodeState::Blocked);
+        }
+        Err(_) => stop(NodeState::Failed),
+    }
     Ok((outcome?, world.shop.cart()))
+}
+
+/// Logs the proposal before asking, so every decision line follows the exact write it decided.
+fn decide(
+    ctx: &Ctx,
+    tool: &str,
+    args: &WriteArgs,
+    sources: &[Source],
+    ask: impl FnOnce() -> &'static str,
+) -> Result<&'static str, String> {
+    let mut line = json!({"tool": tool, "args": args, "sources": sources});
+    audit(ctx, "proposal", line.clone())?;
+    let decision = ask();
+    line["decision"] = json!(decision);
+    audit(ctx, "decision", line)?;
+    Ok(decision)
 }
 
 fn tool(name: &str) -> Result<&'static Tool, String> {
@@ -116,32 +162,69 @@ impl World for ShopWorld {
         tool: &str,
         args: &WriteArgs,
         sources: &[Source],
-    ) -> Option<ApprovalToken> {
-        (self.approve)(tool, args, sources).then(|| approve(run_id, plan_hash, tool, args))
+    ) -> Result<Option<ApprovalToken>, String> {
+        let decision = decide(&self.ctx, tool, args, sources, || {
+            match (self.approve)(tool, args, sources) {
+                Some(true) => "approve",
+                Some(false) => "deny",
+                None => "timeout",
+            }
+        })?;
+        Ok((decision == "approve").then(|| approve(run_id, plan_hash, tool, args)))
     }
 
-    fn write(&mut self, write: Write, _sources: &[Source]) -> Result<Value, String> {
+    fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
         if !WRITE_TOOLS.contains(&write.tool.as_str()) {
             return Err(format!("`{}` is not a write tool", write.tool));
         }
-        call(&self.shop, &write.tool, &write.args)
+        // An approved write already logged its proposal and decision in `approve`.
+        if write.approval.is_none() {
+            decide(&self.ctx, &write.tool, &write.args, sources, || "auto")?;
+        }
+        let result = call(&self.shop, &write.tool, &write.args)?;
+        let args = json!(write.args);
+        commit(
+            &self.ctx,
+            "gate",
+            &write.tool,
+            args,
+            result.clone(),
+            write.approval,
+        )?;
+        Ok(result)
+    }
+
+    fn step(&mut self, index: usize, var: &str, value: &Labeled<Value>) {
+        self.done += 1;
+        emit(
+            &self.ctx.log,
+            Event::ValueLabeled {
+                step: index,
+                var: var.into(),
+                value: value.value.clone(),
+                sources: value.sources.to_vec(),
+            },
+        );
+        emit(
+            &self.ctx.log,
+            Event::NodeState {
+                step: index,
+                state: NodeState::Done,
+            },
+        );
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::llm::tests::replay_ctx;
+    use crate::llm::tests::{replay_ctx, run_lines, temp_dir};
     use gate_core::{call_write, label_record, Labeled, Trusted};
     use serde_json::json;
     use std::path::Path;
 
-    fn world() -> ShopWorld {
-        ShopWorld::new(
-            Box::new(|_, _, _| false),
-            replay_ctx(Path::new("no-llm"), "t"),
-            "",
-        )
+    pub(crate) fn deny_all(ctx: Ctx, query: &str) -> ShopWorld {
+        ShopWorld::new(Box::new(|_, _, _| Some(false)), ctx, query)
     }
 
     fn sources(schema: &Value, tool: &str, record: &Value) -> Vec<(String, Vec<Source>)> {
@@ -161,7 +244,7 @@ mod tests {
 
     #[test]
     fn adapter_unwraps_search_envelope_into_labeled_products() {
-        let mut w = world();
+        let mut w = deny_all(replay_ctx(&temp_dir("adapter"), "t"), "");
         let args = WriteArgs::from([
             ("query".into(), json!("павербанк")),
             ("max_price".into(), json!("1000")),
@@ -195,7 +278,7 @@ mod tests {
 
     #[test]
     fn adapter_reads_plain_object_output_as_one_record() {
-        let (records, schema) = world()
+        let (records, schema) = deny_all(replay_ctx(&temp_dir("adapter"), "t"), "")
             .read(
                 "get_product",
                 &WriteArgs::from([("id".into(), json!("p01"))]),
@@ -208,7 +291,7 @@ mod tests {
 
     #[test]
     fn adapter_unwraps_cart_envelope_and_refuses_writes_via_read() {
-        let mut w = world();
+        let mut w = deny_all(replay_ctx(&temp_dir("adapter"), "t"), "");
         let args = WriteArgs::from([("sku".into(), json!("p01")), ("qty".into(), json!("2"))]);
         assert!(
             w.read("add_to_cart", &args).is_err(),
@@ -237,5 +320,81 @@ mod tests {
                 ("qty".to_string(), trusted("add_to_cart", "qty")),
             ]
         );
+    }
+
+    async fn gate_run(runs: &Path, id: &str) -> Outcome {
+        let ctx = Ctx {
+            cassettes: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cassettes"),
+            runs: runs.into(),
+            ..replay_ctx(runs, id)
+        };
+        let q = "Знайди павербанк до 1000 грн і додай у кошик";
+        let plan = crate::planner::plan(&ctx, q).await.unwrap();
+        let ask: Approve = Box::new(|_, _, _| panic!("a trusted write needs no human"));
+        run(&ctx, q, plan, Some(1000), ask).await.unwrap().0
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn audit_gate_run_logs_proposal_decision_commit_append_only() {
+        let runs = temp_dir("audit-run");
+        assert_eq!(gate_run(&runs, "a1").await, Outcome::Done);
+        let first = std::fs::read_to_string(runs.join("audit.jsonl")).unwrap();
+        let lines = run_lines(&runs, "audit");
+        let kinds: Vec<&str> = lines.iter().map(|l| l["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["plan", "proposal", "decision", "commit"]);
+        assert!(
+            lines.iter().all(|l| l["correlation_id"] == "a1"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[0]["plan"][2]["tool"], "add_to_cart");
+        assert_eq!(lines[1]["args"]["sku"], "p02");
+        assert_eq!(lines[2]["decision"], "auto");
+        assert_eq!(lines[3]["mode"], "gate");
+        assert_eq!(
+            lines[3]["result"],
+            json!({"cart": [{"id": "p02", "qty": 1}]})
+        );
+
+        assert_eq!(gate_run(&runs, "a2").await, Outcome::Done);
+        let both = std::fs::read_to_string(runs.join("audit.jsonl")).unwrap();
+        assert!(both.starts_with(&first), "first run's lines unchanged");
+        assert_eq!(both.lines().count(), 8);
+        assert!(run_lines(&runs, "audit")[4..]
+            .iter()
+            .all(|l| l["correlation_id"] == "a2"));
+    }
+
+    #[test]
+    fn audit_logs_the_human_decision_with_tool_args_and_sources() {
+        let d = temp_dir("audit-human");
+        let args = WriteArgs::from([("sku".into(), json!("p37"))]);
+        for answer in [Some(true), Some(false), None] {
+            let ask: Approve = Box::new(move |_, _, _| answer);
+            let mut w = ShopWorld::new(ask, replay_ctx(&d, "h"), "");
+            let token = w
+                .approve(
+                    "h",
+                    "hash",
+                    "add_to_cart",
+                    &args,
+                    &[Source::ControlUntrusted],
+                )
+                .unwrap();
+            assert_eq!(
+                token.is_some(),
+                answer == Some(true),
+                "unanswered is a deny"
+            );
+        }
+        let lines = run_lines(&d.join("runs"), "audit");
+        let kinds: Vec<&str> = lines.iter().map(|l| l["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["proposal", "decision"].repeat(3));
+        assert_eq!(
+            lines[1],
+            json!({"correlation_id": "h", "kind": "decision", "decision": "approve",
+                "tool": "add_to_cart", "args": {"sku": "p37"}, "sources": ["ControlUntrusted"]})
+        );
+        assert_eq!(lines[3]["decision"], "deny");
+        assert_eq!(lines[5]["decision"], "timeout");
     }
 }

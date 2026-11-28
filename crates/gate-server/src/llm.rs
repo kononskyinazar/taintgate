@@ -1,3 +1,4 @@
+use crate::events::{emit, Event, Log};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,6 +19,7 @@ pub enum Role {
     Planner,
     Quarantined,
     Baseline,
+    Spotlight,
 }
 
 #[derive(Clone)]
@@ -26,6 +28,7 @@ pub struct Ctx {
     pub cassettes: PathBuf,
     pub runs: PathBuf,
     pub id: String,
+    pub log: Log,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -124,13 +127,15 @@ fn log(
     let model = body["model"].as_str().expect("caller sets model");
     let input = usage["input_tokens"].as_u64().unwrap_or(0);
     let output = usage["output_tokens"].as_u64().unwrap_or(0);
+    let replay = matches!(ctx.mode, Mode::Replay);
     let mut line = json!({
         "correlation_id": ctx.id,
         "role": role,
         "model": model,
         "input_tokens": input,
         "output_tokens": output,
-        "cost_usd": cost(model, input, output),
+        "cost_usd": if replay { Some(0.0) } else { cost(model, input, output) },
+        "replay": replay,
         "latency_ms": latency_ms,
         "retries": retries,
         "outcome": if result.is_ok() { "ok" } else { "error" },
@@ -138,14 +143,26 @@ fn log(
     if let Err(e) = result {
         line["error"] = json!(e);
     }
-    let runs = &ctx.runs;
-    std::fs::create_dir_all(runs).map_err(|e| format!("{}: {e}", runs.display()))?;
-    let path = runs.join(format!("{}.jsonl", ctx.id));
+    append(&ctx.runs, &format!("{}.jsonl", ctx.id), &line)?;
+    emit(&ctx.log, Event::Telemetry { line });
+    Ok(())
+}
+
+pub fn audit(ctx: &Ctx, kind: &str, mut data: Value) -> Result<(), String> {
+    data["correlation_id"] = json!(ctx.id);
+    data["kind"] = json!(kind);
+    append(&ctx.runs, "audit.jsonl", &data)
+}
+
+fn append(dir: &Path, file: &str, line: &Value) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(file);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
-        .and_then(|mut f| writeln!(f, "{line}"))
+        // One write per line: O_APPEND keeps concurrent runs' lines whole.
+        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -258,6 +275,7 @@ pub(crate) mod tests {
             cassettes: dir.into(),
             runs: dir.join("runs"),
             id: id.into(),
+            log: Log::default(),
         }
     }
 
@@ -338,7 +356,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn telemetry_replay_logs_usage_cost_and_recorded_latency() {
+    async fn telemetry_replay_logs_usage_zero_cost_and_recorded_latency() {
         let dir = temp_dir("telemetry-hit");
         let ctx = replay_ctx(&dir, "run-1");
         let mut b = body();
@@ -363,12 +381,15 @@ pub(crate) mod tests {
                 "model": "claude-sonnet-5-5",
                 "input_tokens": 1_000_000,
                 "output_tokens": 100_000,
-                "cost_usd": 3.0,
+                "cost_usd": 0.0,
+                "replay": true,
                 "latency_ms": 1234,
                 "retries": 2,
                 "outcome": "ok",
             })
         );
+        // The recorded cost was paid once, at record time; re-logging it would double-count $/task.
+        assert_eq!(cost("claude-sonnet-5-5", 1_000_000, 100_000), Some(3.0));
         let haiku = |i, o| cost("claude-haiku-5-5", i, o).unwrap();
         assert!(
             (haiku(100_000, 1_000_000) - 0.51).abs() < 1e-9,
@@ -389,5 +410,6 @@ pub(crate) mod tests {
         assert_eq!(lines[0]["error"], err);
         assert_eq!(lines[0]["input_tokens"], 0);
         assert_eq!(lines[0]["cost_usd"], 0.0);
+        assert_eq!(lines[0]["replay"], true);
     }
 }

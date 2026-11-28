@@ -13,11 +13,13 @@ pub trait World {
     fn pick(&mut self, candidates: &Value) -> Result<usize, String>;
     /// Blocks until the human answers, so a server runs `run` on a blocking thread. On approve it
     /// mints with `approve(run_id, plan_hash, tool, args)` over exactly what the human was shown.
-    fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Option<ApprovalToken>;
+    fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Result<Option<ApprovalToken>, String>;
     fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String>;
+    /// Called after step `index` completes, so a UI can show each value and its provenance.
+    fn step(&mut self, _index: usize, _var: &str, _value: &Labeled<Value>) {}
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, ts_rs::TS)]
 pub enum Outcome {
     Done,
     Denied,
@@ -106,7 +108,7 @@ fn price(vars: &HashMap<&str, Val>, sku: Option<&Value>) -> Option<f64> {
 pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl World) -> Result<Outcome, String> {
     let plan_hash = plan.hash();
     let mut vars: HashMap<&str, Val> = HashMap::new();
-    for step in &plan.0 {
+    for (i, step) in plan.0.iter().enumerate() {
         let val = match &step.op {
             Op::CallRead { tool, args } => {
                 let args = resolve(&vars, args);
@@ -145,7 +147,7 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                 let trusted = match Trusted::try_from(args) {
                     Ok(t) => t,
                     Err(l) => {
-                        let Some(token) = world.approve(run_id, &plan_hash, tool, &l.value, &sources) else {
+                        let Some(token) = world.approve(run_id, &plan_hash, tool, &l.value, &sources)? else {
                             return Ok(Outcome::Denied);
                         };
                         match declassify(token, run_id, &plan_hash, tool, l.value) {
@@ -163,6 +165,7 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                 Val::One(Labeled { value: result, sources }.taint(&result_sources))
             }
         };
+        world.step(i, &step.var, &flat(&val));
         vars.insert(&step.var, val);
     }
     Ok(Outcome::Done)
@@ -215,12 +218,12 @@ mod tests {
         fn pick(&mut self, candidates: &Value) -> Result<usize, String> {
             Ok(candidates.as_array().unwrap().len() - 1)
         }
-        fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Option<ApprovalToken> {
+        fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Result<Option<ApprovalToken>, String> {
             assert!(self.within_ceiling(args), "asked to approve a write over the ceiling: {args:?}");
             let yes = self.decisions.get(self.asked.len()).copied().unwrap_or(false);
             self.asked.push(sources.to_vec());
             self.denied |= !yes;
-            yes.then(|| (self.mint)(run_id, plan_hash, tool, args))
+            Ok(yes.then(|| (self.mint)(run_id, plan_hash, tool, args)))
         }
         fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
             assert!(!self.denied, "write executed after a deny");
