@@ -1,10 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
-import {
-	askSellerQuestion,
-	decideElsewhereFirst,
-	openEval,
-	sample,
-} from "./helpers";
+import { askSellerQuestion, decideElsewhereFirst, openEval } from "./helpers";
+
+test.skip(!process.env.VISUAL, "screenshot matrix; run with VISUAL=1");
 
 const hang = () => new Promise<never>(() => {});
 
@@ -92,8 +89,8 @@ const states: Record<string, (page: Page) => Promise<unknown>> = {
 		);
 		await expect(page.getByText("Ще немає результатів оцінки.")).toBeVisible();
 	},
-	"eval-sample": async (page) => {
-		await openEval(page, (r) => r.fulfill({ json: sample }));
+	"eval-results": async (page) => {
+		await openEval(page);
 		await expect(page.getByRole("cell", { name: "BM25" })).toBeVisible();
 	},
 };

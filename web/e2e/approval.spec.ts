@@ -68,3 +68,14 @@ test("a decision that edits the args is rejected and the shown write commits", a
 		"p08 × 1",
 	);
 });
+
+test("a lost approval request says the outcome is unknown", async ({
+	page,
+}) => {
+	const dialog = await start(page);
+	await page.route("**/approvals/*", (r) => r.abort());
+	await dialog.getByRole("button", { name: "Дозволити запис у кошик" }).click();
+	await expect(dialog.getByRole("alert")).toContainText(
+		"Сервер не підтвердив рішення",
+	);
+});

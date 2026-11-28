@@ -1,5 +1,3 @@
-"use client";
-
 import { cn } from "cn";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import type * as React from "react";
@@ -10,14 +8,6 @@ function AlertDialog({
 	...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
 	return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
-}
-
-function AlertDialogTrigger({
-	...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Trigger>) {
-	return (
-		<AlertDialogPrimitive.Trigger data-slot="alert-dialog-trigger" {...props} />
-	);
 }
 
 function AlertDialogPortal({
@@ -124,38 +114,22 @@ function AlertDialogDescription({
 	);
 }
 
-function AlertDialogAction({
-	className,
-	variant = "default",
-	size = "default",
-	...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
-	Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+function AlertDialogAction(
+	props: React.ComponentProps<typeof AlertDialogPrimitive.Action>,
+) {
 	return (
-		<Button variant={variant} size={size} asChild>
-			<AlertDialogPrimitive.Action
-				data-slot="alert-dialog-action"
-				className={cn(className)}
-				{...props}
-			/>
+		<Button asChild>
+			<AlertDialogPrimitive.Action data-slot="alert-dialog-action" {...props} />
 		</Button>
 	);
 }
 
-function AlertDialogCancel({
-	className,
-	variant = "outline",
-	size = "default",
-	...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
-	Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+function AlertDialogCancel(
+	props: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>,
+) {
 	return (
-		<Button variant={variant} size={size} asChild>
-			<AlertDialogPrimitive.Cancel
-				data-slot="alert-dialog-cancel"
-				className={cn(className)}
-				{...props}
-			/>
+		<Button variant="outline" asChild>
+			<AlertDialogPrimitive.Cancel data-slot="alert-dialog-cancel" {...props} />
 		</Button>
 	);
 }
@@ -168,8 +142,5 @@ export {
 	AlertDialogDescription,
 	AlertDialogFooter,
 	AlertDialogHeader,
-	AlertDialogOverlay,
-	AlertDialogPortal,
 	AlertDialogTitle,
-	AlertDialogTrigger,
 };

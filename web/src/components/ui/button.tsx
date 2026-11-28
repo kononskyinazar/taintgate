@@ -10,15 +10,10 @@ const buttonVariants = cva(
 			variant: {
 				default: "bg-primary text-primary-foreground hover:bg-primary/85",
 				outline: "border-border bg-surface hover:bg-muted",
-				secondary: "bg-secondary text-secondary-foreground hover:bg-border",
 				ghost: "text-text-muted hover:bg-muted hover:text-text",
-				destructive:
-					"bg-origin-untrusted-bg text-origin-untrusted-fg hover:border-origin-untrusted",
-				link: "text-text underline-offset-4 hover:underline",
 			},
 			size: {
 				default: "h-8 px-3",
-				sm: "h-7 px-2.5 text-[0.8125rem]",
 				icon: "size-8",
 			},
 		},
@@ -52,4 +47,4 @@ function Button({
 	);
 }
 
-export { Button, buttonVariants };
+export { Button };

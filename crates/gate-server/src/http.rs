@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn http_eval_returns_retrieval_results() {
+    async fn http_eval_serves_the_committed_results() {
         let (url, _) = start("http-eval", root().join("cassettes")).await;
         let v: Value = reqwest::get(format!("{url}/eval"))
             .await
@@ -433,8 +433,14 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert!(v["retrieval"].is_object(), "{v}");
-        assert!(v.get("eval").is_some());
+        let file = |f: &str| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(root().join("results").join(f)).unwrap())
+                .unwrap()
+        };
+        assert_eq!(
+            v,
+            json!({"retrieval": file("retrieval.json"), "eval": file("eval.json")})
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -541,16 +547,10 @@ mod tests {
         let failed = sse_data(&events_body(&url, &failed_id, None).await);
         assert_eq!(failed.last().unwrap()["type"], "run_failed");
 
-        let eval: Value = reqwest::get(format!("{url}/eval"))
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
         let events = json!({"approved": approved, "denied": denied, "failed": failed});
         let dir = root().join("web/src/wire/fixtures");
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, v) in [("runs", run), ("events", events), ("eval", eval)] {
+        for (name, v) in [("runs", run), ("events", events)] {
             // Run ids embed the clock, token ids a process-wide counter, and the cassette dir the pid; pinning keeps reruns byte-identical.
             let s = serde_json::to_string_pretty(&v)
                 .unwrap()

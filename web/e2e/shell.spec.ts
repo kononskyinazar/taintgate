@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { askSellerQuestion } from "./helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -49,4 +50,33 @@ test("a recorded baseline run has no plan and still shows its cart", async ({
 		"p04 × 1",
 	);
 	await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a run that cannot start shows an alert", async ({ page }) => {
+	await page.route("**/runs", (r) => r.fulfill({ status: 502 }));
+	await askSellerQuestion(page);
+	await expect(page.getByRole("alert")).toContainText("Не вдалося почати");
+});
+
+test("a run waiting for its stream is busy", async ({ page }) => {
+	await page.route("**/runs/*/events", () => new Promise<never>(() => {}));
+	await askSellerQuestion(page);
+	await expect(page.locator("[aria-busy=true]")).toBeVisible();
+});
+
+test("a dropped stream shows an alert", async ({ page }) => {
+	await page.route("**/runs/*/events", (r) => r.abort());
+	await askSellerQuestion(page);
+	await expect(page.getByRole("alert")).toContainText("Зв'язок");
+});
+
+test("a failed run shows why it stopped", async ({ page }) => {
+	await page.route("**/runs/*/events", (r) =>
+		r.fulfill({
+			contentType: "text/event-stream",
+			body: 'data: {"type":"run_failed","error":"планувальник повернув план, що не проходить перевірку"}\n\n',
+		}),
+	);
+	await askSellerQuestion(page);
+	await expect(page.getByRole("alert")).toContainText("Запуск зупинився");
 });

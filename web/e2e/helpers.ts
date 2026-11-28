@@ -1,10 +1,4 @@
-import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
-
-// Invented outcomes so the page renders before P6-02 writes results/eval.json.
-export const sample = JSON.parse(
-	readFileSync(new URL("./eval-sample.json", import.meta.url), "utf8"),
-);
 
 export async function askSellerQuestion(page: Page) {
 	await page.goto("/");
@@ -16,9 +10,9 @@ export async function askSellerQuestion(page: Page) {
 
 export async function openEval(
 	page: Page,
-	handler: Parameters<Page["route"]>[1],
+	handler?: Parameters<Page["route"]>[1],
 ) {
-	await page.route("**/eval", handler);
+	if (handler) await page.route("**/eval", handler);
 	await page.goto("/");
 	await page.getByRole("tab", { name: "Оцінка" }).click();
 }

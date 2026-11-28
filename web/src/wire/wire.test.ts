@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import evalResults from "../../../results/eval.json";
+import retrieval from "../../../results/retrieval.json";
 import type { Event } from "../gen/Event";
-import evalBody from "./fixtures/eval.json";
 import runs from "./fixtures/events.json";
 import run from "./fixtures/runs.json";
 import { evalResponse, event, runResponse } from "./schema";
@@ -32,7 +33,7 @@ test("every Rust-produced event parses unchanged", () => {
 
 test("HTTP response bodies parse", () => {
 	expect(runResponse.parse(run)).toEqual(run);
-	expect(evalResponse.parse(evalBody).retrieval?.hybrid.mrr).toBeTypeOf(
-		"number",
-	);
+	const body = evalResponse.parse({ eval: evalResults, retrieval });
+	expect(body.retrieval?.hybrid.mrr).toBe(retrieval.hybrid.mrr);
+	expect(body.eval?.cases).toHaveLength(evalResults.cases.length);
 });
