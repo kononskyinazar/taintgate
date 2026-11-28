@@ -223,14 +223,17 @@ async fn decide(
     }
 }
 
-async fn eval(State(app): State<App>) -> Json<Value> {
-    let read = |f: &str| {
-        std::fs::read_to_string(app.results.join(f))
+async fn eval(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
+    let read = |f: &str| match std::fs::read_to_string(app.results.join(f)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        r => r
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or(Value::Null)
+            .ok_or(StatusCode::INTERNAL_SERVER_ERROR),
     };
-    Json(json!({ "retrieval": read("retrieval.json"), "eval": read("eval.json") }))
+    Ok(Json(
+        json!({ "retrieval": read("retrieval.json")?, "eval": read("eval.json")? }),
+    ))
 }
 
 #[cfg(test)]
@@ -432,6 +435,18 @@ mod tests {
             .unwrap();
         assert!(v["retrieval"].is_object(), "{v}");
         assert!(v.get("eval").is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_eval_is_null_only_when_missing_and_500_when_corrupt() {
+        let d = temp_dir("http-eval-corrupt");
+        let app = || State(App::new(replay_ctx(&d, ""), d.clone()));
+        assert_eq!(eval(app()).await.unwrap().0["eval"], Value::Null);
+        std::fs::write(d.join("eval.json"), "{").unwrap();
+        assert_eq!(
+            eval(app()).await.unwrap_err(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     const SELLER_Q: &str = "додай той, що продавець радить для подорожей";

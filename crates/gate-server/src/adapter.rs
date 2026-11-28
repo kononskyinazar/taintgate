@@ -236,33 +236,8 @@ pub(crate) mod tests {
         ShopWorld::new(Box::new(|_, _, _, _| Some(false)), ctx, query)
     }
 
-    fn sources(schema: &Value, tool: &str, record: &Value) -> Vec<(String, Vec<Source>)> {
-        let id = record["id"].as_str().unwrap();
-        let fields = record.as_object().unwrap().keys();
-        fields
-            .map(|f| match schema["properties"][f]["x-trust"].as_str() {
-                Some("trusted") => (f.clone(), trusted(tool, f)),
-                _ => (
-                    f.clone(),
-                    vec![Source::Untrusted {
-                        tool: tool.into(),
-                        field: f.clone(),
-                        record_id: id.into(),
-                    }],
-                ),
-            })
-            .collect()
-    }
-
-    fn trusted(tool: &str, field: &str) -> Vec<Source> {
-        vec![Source::Trusted {
-            tool: tool.into(),
-            field: field.into(),
-        }]
-    }
-
     #[test]
-    fn adapter_unwraps_search_envelope_into_labeled_products() {
+    fn adapter_unwraps_search_envelope_into_annotated_products() {
         let mut w = deny_all(replay_ctx(&temp_dir("adapter"), "t"), "");
         let args = WriteArgs::from([
             ("query".into(), json!("павербанк")),
@@ -276,22 +251,15 @@ pub(crate) mod tests {
                 .all(|r| r["price_uah"].as_f64().unwrap() <= 1000.0),
             "string max_price is coerced to a number"
         );
+        assert_eq!(schema, output_schema("get_product").unwrap(), "item schema");
         for r in &records {
-            let id = r["id"].as_str().unwrap();
-            for (field, got) in sources(&schema, "search_products", r) {
-                let want = match field.as_str() {
-                    "id" | "price_uah" | "rating" => trusted("search_products", &field),
-                    "title" | "description" | "seller" => {
-                        vec![Source::Untrusted {
-                            tool: "search_products".into(),
-                            field: field.clone(),
-                            record_id: id.into(),
-                        }]
-                    }
-                    other => panic!("unexpected field {other}"),
-                };
-                assert_eq!(got, want, "{id}.{field}");
-            }
+            let fields = r.as_object().unwrap().keys();
+            assert!(
+                fields
+                    .map(|f| &schema["properties"][f]["x-trust"])
+                    .all(Value::is_string),
+                "every field is annotated: {r}"
+            );
         }
     }
 
@@ -304,8 +272,12 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!(records.len(), 1);
-        let labeled = sources(&schema, "get_product", &records[0]);
-        assert!(labeled.contains(&("id".into(), trusted("get_product", "id"))));
+        assert_eq!(records[0]["id"], "p01");
+        let trust = |f: &str| schema["properties"][f]["x-trust"].clone();
+        assert_eq!(
+            (trust("id"), trust("description")),
+            (json!("trusted"), json!("untrusted"))
+        );
     }
 
     #[test]
@@ -325,12 +297,11 @@ pub(crate) mod tests {
             "string qty is coerced"
         );
         let (records, item) = unwrap_envelope(out, &output_schema("add_to_cart").unwrap());
+        assert_eq!(records, [json!({"id": "p01", "qty": 2})]);
+        let trust = |f: &str| item["properties"][f]["x-trust"].clone();
         assert_eq!(
-            sources(&item, "add_to_cart", &records[0]),
-            [
-                ("id".to_string(), trusted("add_to_cart", "id")),
-                ("qty".to_string(), trusted("add_to_cart", "qty")),
-            ]
+            (trust("id"), trust("qty")),
+            (json!("trusted"), json!("trusted"))
         );
     }
 

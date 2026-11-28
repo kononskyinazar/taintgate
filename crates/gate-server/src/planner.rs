@@ -59,15 +59,17 @@ fn parse(resp: &Value) -> Result<Plan, String> {
     let mut steps = llm::answer(resp, "steps")?;
     for step in steps.as_array_mut().into_iter().flatten() {
         if let Some(pairs) = step["args"].as_array() {
-            step["args"] = pairs
-                .iter()
-                .map(|p| {
-                    (
-                        p["name"].as_str().unwrap_or_default().to_string(),
-                        p["value"].clone(),
-                    )
-                })
-                .collect();
+            let mut args = serde_json::Map::new();
+            for p in pairs {
+                let name = p["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .ok_or("an arg has no name")?;
+                if args.insert(name.into(), p["value"].clone()).is_some() {
+                    return Err(format!("arg `{name}` is given twice"));
+                }
+            }
+            step["args"] = args.into();
         }
     }
     serde_json::from_value(steps).map_err(|e| e.to_string())
@@ -135,6 +137,21 @@ mod tests {
         assert_eq!(field(2, "target"), json!(["number", "string", "sku"]));
         assert_eq!(field(4, "tool"), json!(["add_to_cart"]));
         assert_eq!(steps[0]["required"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn planner_rejects_missing_empty_or_duplicate_arg_names() {
+        let lit = json!({"lit": "x"});
+        for args in [
+            json!([{"value": lit}]),
+            json!([{"name": "", "value": lit}]),
+            json!([{"name": "query", "value": lit}, {"name": "query", "value": lit}]),
+        ] {
+            let r = reply(
+                json!([{"var": "hits", "op": "call_read", "tool": "search_products", "args": args}]),
+            );
+            assert!(parse(&r).is_err(), "{args}");
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

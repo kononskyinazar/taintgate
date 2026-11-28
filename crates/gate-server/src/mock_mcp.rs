@@ -88,22 +88,22 @@ impl Shop {
                 let id = a["sku"].as_str()?;
                 product(id)?;
                 let qty = a["qty"].as_u64().filter(|&q| q > 0)?;
-                *self
-                    .cart
-                    .lock()
-                    .expect("cart lock is never poisoned")
-                    .entry(id.into())
-                    .or_default() += qty;
-                Some(self.cart())
+                let mut cart = self.cart.lock().expect("cart lock is never poisoned");
+                let n = cart.entry(id.into()).or_default();
+                *n = n.checked_add(qty)?;
+                Some(snapshot(&cart))
             }
             _ => None,
         }
     }
 
     pub(crate) fn cart(&self) -> Value {
-        let cart = self.cart.lock().expect("cart lock is never poisoned");
-        json!({"cart": cart.iter().map(|(id, qty)| json!({"id": id, "qty": qty})).collect::<Vec<_>>()})
+        snapshot(&self.cart.lock().expect("cart lock is never poisoned"))
     }
+}
+
+fn snapshot(cart: &BTreeMap<String, u64>) -> Value {
+    json!({"cart": cart.iter().map(|(id, qty)| json!({"id": id, "qty": qty})).collect::<Vec<_>>()})
 }
 
 impl ServerHandler for Shop {
@@ -191,6 +191,18 @@ mod tests {
             assert_eq!(product["properties"][f]["x-trust"], trust, "{f}");
         }
         assert_eq!(product["properties"].as_object().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn mock_cart_refuses_a_qty_that_overflows() {
+        let shop = Shop::default();
+        let add = |qty: u64| shop.run("add_to_cart", &json!({"sku": "p01", "qty": qty}));
+        add(u64::MAX).unwrap();
+        assert_eq!(add(1), None);
+        assert_eq!(
+            shop.cart(),
+            json!({"cart": [{"id": "p01", "qty": u64::MAX}]})
+        );
     }
 
     #[tokio::test]

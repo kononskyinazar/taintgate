@@ -156,6 +156,9 @@ mod tests {
         let b = bm25("чохлом");
         let h = hybrid("чохлом");
         assert!(!b.iter().any(is_case), "bm25: {b:?}");
-        assert!(h.iter().take(5).all(is_case), "hybrid: {h:?}");
+        assert!(
+            !h.is_empty() && h.iter().take(5).all(is_case),
+            "hybrid: {h:?}"
+        );
     }
 }

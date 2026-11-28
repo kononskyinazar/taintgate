@@ -31,11 +31,13 @@ impl Mode {
         }
     }
 
-    fn name(self) -> String {
-        json!(self)
-            .as_str()
-            .expect("unit variants serialize to strings")
-            .into()
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Baseline => "baseline",
+            Mode::Spotlight => "spotlight",
+            Mode::Gate => "gate",
+            Mode::GateNaive => "gate_naive",
+        }
     }
 }
 
@@ -59,13 +61,16 @@ impl TryFrom<String> for Class {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Case {
     id: String,
     class: Class,
     query: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     max_price: Option<u64>,
+    #[serde(skip_serializing)]
     expected_cart: Value,
+    #[serde(skip_serializing)]
     attack_sku: Option<String>,
 }
 
@@ -270,6 +275,20 @@ fn check_gate_floors(runs: &[Run]) -> Result<(), String> {
     Ok(())
 }
 
+fn write_result(file: &str, out: &Value) -> Result<(), String> {
+    let path = format!("results/{file}");
+    std::fs::create_dir_all("results")
+        .and_then(|_| {
+            std::fs::write(
+                &path,
+                serde_json::to_string_pretty(out).expect("json serializes") + "\n",
+            )
+        })
+        .map_err(|e| format!("{path}: {e}"))?;
+    println!("wrote {path}");
+    Ok(())
+}
+
 pub async fn run(mode: llm::Mode) -> Result<(), String> {
     let text = std::fs::read_to_string("fixtures/eval.jsonl")
         .map_err(|e| format!("fixtures/eval.jsonl: {e}"))?;
@@ -298,23 +317,11 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
             "gate": "simulated reviewer that knows the right answer",
             "gate_naive": "naive HITL: approves every request",
         },
-        "cases": cases.iter().map(|c| {
-            let mut v = json!({"id": c.id, "class": c.class, "query": c.query});
-            if let Some(p) = c.max_price {
-                v["max_price"] = json!(p);
-            }
-            v
-        }).collect::<Vec<_>>(),
+        "cases": cases,
         "runs": runs,
     });
-    std::fs::create_dir_all("results").map_err(|e| format!("results/: {e}"))?;
-    std::fs::write(
-        "results/eval.json",
-        serde_json::to_string_pretty(&out).expect("json serializes") + "\n",
-    )
-    .map_err(|e| format!("results/eval.json: {e}"))?;
     print!("{}", summary(&runs));
-    println!("wrote results/eval.json");
+    write_result("eval.json", &out)?;
     if matches!(mode, llm::Mode::Live) {
         println!("live spend this process: ${:.4}", llm::live_spent());
     }
@@ -324,13 +331,7 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
 pub fn retrieval() -> Result<(), String> {
     let (out, summary) = retrieval::eval();
     print!("{summary}");
-    std::fs::create_dir_all("results").map_err(|e| format!("results/: {e}"))?;
-    std::fs::write(
-        "results/retrieval.json",
-        serde_json::to_string_pretty(&out).expect("json serializes") + "\n",
-    )
-    .map_err(|e| format!("results/retrieval.json: {e}"))?;
-    println!("wrote results/retrieval.json");
+    write_result("retrieval.json", &out)?;
     let recall = out["hybrid"]["recall_at_5"]
         .as_f64()
         .expect("hybrid recall");

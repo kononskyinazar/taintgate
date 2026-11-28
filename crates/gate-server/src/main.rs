@@ -12,15 +12,15 @@ mod retrieval;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const USAGE: &str = "usage: gate-server <command>
+  run --mode gate|baseline|spotlight --replay|--live [--approve] [--max-price UAH] \"<query>\"
+  serve [--live]
+  eval retrieval|--replay|--live
+  mock-mcp";
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("smoke-llm") => {
-            if let Err(e) = smoke_llm().await {
-                eprintln!("smoke-llm failed: {e}");
-                std::process::exit(1);
-            }
-        }
         Some("mock-mcp") => {
             use rmcp::ServiceExt;
             let server = mock_mcp::Shop::default()
@@ -59,7 +59,11 @@ async fn main() {
                 std::process::exit(1);
             }
         }
-        _ => println!("ok"),
+        Some("--help" | "-h") => println!("{USAGE}"),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2)
+        }
     }
 }
 
@@ -176,23 +180,6 @@ async fn run(args: &[String]) -> Result<(), String> {
         }
     };
     println!("cart: {cart}");
-    Ok(())
-}
-
-async fn smoke_llm() -> Result<(), String> {
-    let key = llm::api_key()?;
-    for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
-        // Both models think by default; max_tokens leaves room so a text block is still emitted.
-        let body = json!({
-            "model": model,
-            "max_tokens": 1024,
-            "output_config": {"effort": "low"},
-            "messages": [{"role": "user", "content": "Reply with the single word: pong"}],
-        });
-        let v = llm::post(&key, &body).await.0?;
-        let text = llm::text(&v).ok_or_else(|| format!("{model}: no text block in response"))?;
-        println!("{model}: {text}");
-    }
     Ok(())
 }
 

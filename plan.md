@@ -91,7 +91,7 @@ mono intern/
 
 ### P0-06 API key smoke
 - AC: one real call to each model returns text; key read from `.env` (gitignored).
-- Verify: `cargo run -p gate-server -- smoke-llm`
+- Verify: `cargo run -p gate-server -- smoke-llm` (done; the subcommand was later removed, see DECISIONS.md)
 
 ### P0-07 CI skeleton
 - AC: GitHub Actions on `ubuntu-latest`: `cargo test --workspace`, bindings drift check (`git diff --exit-code web/src/gen`), `tsc-rs --noEmit`, `biome check`, `vite build`. No secrets required.
