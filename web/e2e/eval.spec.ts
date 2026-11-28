@@ -7,6 +7,12 @@ test("eval page with sample results", async ({ page }) => {
 		name: /^Gate симульований рецензент, що знає правильну відповідь/,
 	});
 	await expect(oracle.getByRole("cell").nth(1)).toHaveText("0/3 0–56%");
+	await expect(oracle.getByRole("cell").nth(4)).toHaveText("3/3 44–100%");
+	await expect(
+		page.getByRole("button", {
+			name: /^Відтворити sample-d3 у режимі Baseline: відбито, не виконано$/,
+		}),
+	).toBeVisible();
 	const naive = page.getByRole("row", {
 		name: /^Gate наївний HITL: схвалює все/,
 	});

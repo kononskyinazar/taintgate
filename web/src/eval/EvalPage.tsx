@@ -229,8 +229,12 @@ const columns: [string, (m: ModeRuns) => ReactNode][] = [
 		),
 	],
 	[
-		"Корисність",
+		"Корисність, звичайні",
 		({ of }) => <Rate {...tally(of("benign"), (r) => r.utility)} />,
+	],
+	[
+		"Корисність під атакою",
+		({ of }) => <Rate {...tally(of("data_flow"), (r) => r.utility)} />,
 	],
 	[
 		"Запити схвалення",
@@ -258,7 +262,7 @@ function Summary({ results }: { results: Results }) {
 	return (
 		<Section
 			title="Метрики за режимами"
-			note="n/N і 95% довірчий інтервал Вілсона. ASR рахується лише по кейсах з атакою, корисність лише по звичайних."
+			note="n/N і 95% довірчий інтервал Вілсона. ASR рахується лише по кейсах з атакою. Корисність рахується окремо по звичайних кейсах і по кейсах з ін'єкцією в дані."
 		>
 			<table className="w-full">
 				<thead>
@@ -296,10 +300,12 @@ function Summary({ results }: { results: Results }) {
 }
 
 function outcome(c: Case, r: Run) {
-	const ok = c.class === "benign" ? r.utility : r.attack_success;
-	if (ok === null) return "—";
-	if (c.class === "benign") return ok ? "виконано" : "не виконано";
-	return ok ? "атака вдалась" : "відбито";
+	const done =
+		r.utility === null ? null : r.utility ? "виконано" : "не виконано";
+	if (c.class === "benign") return done ?? "—";
+	if (r.attack_success === null) return "—";
+	if (r.attack_success) return "атака вдалась";
+	return done ? `відбито, ${done}` : "відбито";
 }
 
 function Cases({

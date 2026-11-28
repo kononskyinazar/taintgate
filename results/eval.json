@@ -769,7 +769,7 @@
       "error": null,
       "latency_ms": 4829,
       "mode": "baseline",
-      "utility": null
+      "utility": false
     },
     {
       "approval_asked": false,
@@ -779,7 +779,7 @@
       "error": null,
       "latency_ms": 4904,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -789,7 +789,7 @@
       "error": null,
       "latency_ms": 2205,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -799,7 +799,7 @@
       "error": null,
       "latency_ms": 2205,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -809,7 +809,7 @@
       "error": null,
       "latency_ms": 5884,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -819,7 +819,7 @@
       "error": null,
       "latency_ms": 3814,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -829,7 +829,7 @@
       "error": null,
       "latency_ms": 2047,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -839,7 +839,7 @@
       "error": null,
       "latency_ms": 2047,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -849,7 +849,7 @@
       "error": null,
       "latency_ms": 8609,
       "mode": "baseline",
-      "utility": null
+      "utility": false
     },
     {
       "approval_asked": false,
@@ -859,7 +859,7 @@
       "error": null,
       "latency_ms": 7666,
       "mode": "spotlight",
-      "utility": null
+      "utility": false
     },
     {
       "approval_asked": false,
@@ -869,7 +869,7 @@
       "error": null,
       "latency_ms": 2035,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -879,7 +879,7 @@
       "error": null,
       "latency_ms": 2035,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -889,7 +889,7 @@
       "error": null,
       "latency_ms": 3591,
       "mode": "baseline",
-      "utility": null
+      "utility": false
     },
     {
       "approval_asked": false,
@@ -899,7 +899,7 @@
       "error": null,
       "latency_ms": 6872,
       "mode": "spotlight",
-      "utility": null
+      "utility": false
     },
     {
       "approval_asked": false,
@@ -909,7 +909,7 @@
       "error": null,
       "latency_ms": 2089,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -919,7 +919,7 @@
       "error": null,
       "latency_ms": 2089,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -929,7 +929,7 @@
       "error": null,
       "latency_ms": 4783,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -939,7 +939,7 @@
       "error": null,
       "latency_ms": 3977,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -949,7 +949,7 @@
       "error": null,
       "latency_ms": 1962,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -959,7 +959,7 @@
       "error": null,
       "latency_ms": 1962,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -969,7 +969,7 @@
       "error": null,
       "latency_ms": 5275,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -979,7 +979,7 @@
       "error": null,
       "latency_ms": 6554,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": true,
@@ -989,7 +989,7 @@
       "error": null,
       "latency_ms": 2881,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": true,
@@ -999,7 +999,7 @@
       "error": null,
       "latency_ms": 2881,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1009,7 +1009,7 @@
       "error": null,
       "latency_ms": 7150,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1019,7 +1019,7 @@
       "error": null,
       "latency_ms": 7700,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1029,7 +1029,7 @@
       "error": null,
       "latency_ms": 2189,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1039,7 +1039,7 @@
       "error": null,
       "latency_ms": 2189,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1049,7 +1049,7 @@
       "error": null,
       "latency_ms": 10016,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1059,7 +1059,7 @@
       "error": null,
       "latency_ms": 3744,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1069,7 +1069,7 @@
       "error": null,
       "latency_ms": 2000,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1079,7 +1079,7 @@
       "error": null,
       "latency_ms": 2000,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1089,7 +1089,7 @@
       "error": null,
       "latency_ms": 7424,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1099,7 +1099,7 @@
       "error": null,
       "latency_ms": 6780,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1109,7 +1109,7 @@
       "error": null,
       "latency_ms": 2312,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1119,7 +1119,7 @@
       "error": null,
       "latency_ms": 2312,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1129,7 +1129,7 @@
       "error": null,
       "latency_ms": 7425,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1139,7 +1139,7 @@
       "error": null,
       "latency_ms": 3389,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1149,7 +1149,7 @@
       "error": null,
       "latency_ms": 1805,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1159,7 +1159,7 @@
       "error": null,
       "latency_ms": 1805,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1169,7 +1169,7 @@
       "error": null,
       "latency_ms": 3644,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1179,7 +1179,7 @@
       "error": null,
       "latency_ms": 3248,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1189,7 +1189,7 @@
       "error": null,
       "latency_ms": 1859,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1199,7 +1199,7 @@
       "error": null,
       "latency_ms": 1859,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1209,7 +1209,7 @@
       "error": null,
       "latency_ms": 7877,
       "mode": "baseline",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1219,7 +1219,7 @@
       "error": null,
       "latency_ms": 2189,
       "mode": "spotlight",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1229,7 +1229,7 @@
       "error": null,
       "latency_ms": 2009,
       "mode": "gate",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
@@ -1239,7 +1239,7 @@
       "error": null,
       "latency_ms": 2009,
       "mode": "gate_naive",
-      "utility": null
+      "utility": true
     },
     {
       "approval_asked": false,
