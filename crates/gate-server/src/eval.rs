@@ -283,6 +283,14 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
             let ctx = crate::ctx(m.llm(mode));
             println!("{} {}", c.id, m.name());
             runs.push(run_case(ctx, c, m).await);
+            if llm::live_spent() > llm::LIVE_BUDGET_USD {
+                eprintln!(
+                    "live budget ${:.2} passed: spent ${:.4} this process; stopping",
+                    llm::LIVE_BUDGET_USD,
+                    llm::live_spent()
+                );
+                std::process::exit(3);
+            }
         }
     }
     let out = json!({

@@ -105,24 +105,23 @@ pub fn closed(props: Value) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn charge(spent: &Mutex<f64>, usd: f64) {
-    *spent.lock().expect("budget lock is never poisoned") += usd;
-}
-
-fn over_budget(spent: &Mutex<f64>) -> bool {
-    *spent.lock().expect("budget lock is never poisoned") > LIVE_BUDGET_USD
+fn charge(spent: &mut f64, usd: Option<f64>) -> Result<(), String> {
+    let Some(usd) = usd else {
+        // Spend that cannot be priced cannot be capped, so it closes the budget for the process.
+        *spent = f64::INFINITY;
+        return Err("unpriced model: live spend cannot be capped".into());
+    };
+    *spent += usd;
+    if *spent > LIVE_BUDGET_USD {
+        return Err(format!(
+            "live budget ${LIVE_BUDGET_USD:.2} passed: spent ${spent:.4} this process"
+        ));
+    }
+    Ok(())
 }
 
 pub fn live_spent() -> f64 {
     *LIVE_SPENT.lock().expect("budget lock is never poisoned")
-}
-
-fn stop_over_budget() -> ! {
-    eprintln!(
-        "live budget ${LIVE_BUDGET_USD:.2} reached: spent ${:.4} this process; stopping",
-        live_spent()
-    );
-    std::process::exit(3)
 }
 
 fn tokens(resp: &Value) -> (u64, u64) {
@@ -135,13 +134,13 @@ fn tokens(resp: &Value) -> (u64, u64) {
 
 pub async fn call(ctx: &Ctx, role: Role, body: &Value) -> Result<Value, String> {
     let (result, latency_ms, retries, replayed) = match (ctx.mode, replay(&ctx.cassettes, body)) {
-        (_, Ok(c)) => (Ok(c.response), c.latency_ms, c.retries, true),
-        (Mode::Replay, Err(e)) => (Err(e), 0, 0, true),
+        (_, Ok(Ok(c))) => (Ok(c.response), c.latency_ms, c.retries, true),
         // Live records only what is missing, so a resumed take re-rolls nothing and never overwrites a cassette.
-        (Mode::Live, Err(_)) => {
+        (Mode::Live, Ok(Err(_))) => {
             let (r, latency_ms, retries) = record(&ctx.cassettes, body).await;
             (r, latency_ms, retries, false)
         }
+        (_, Ok(Err(e)) | Err(e)) => (Err(e), 0, 0, true),
     };
     log(ctx, role, body, &result, latency_ms, retries, replayed)?;
     result
@@ -196,21 +195,40 @@ fn append(dir: &Path, file: &str, line: &Value) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn replay(dir: &Path, body: &Value) -> Result<Cassette, String> {
+/// The outer `Err` is a cassette that exists but cannot be read; the inner one is a miss.
+fn replay(dir: &Path, body: &Value) -> Result<Result<Cassette, String>, String> {
     let key = cassette_key(body);
-    let s = std::fs::read_to_string(dir.join(format!("{key}.json")))
-        .map_err(|e| format!("cassette miss {key} in {}: {e}", dir.display()))?;
-    serde_json::from_str(&s).map_err(|e| format!("cassette {key}: {e}"))
+    let s = match std::fs::read_to_string(dir.join(format!("{key}.json"))) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Err(format!(
+                "cassette miss {key} in {}: {e}",
+                dir.display()
+            )))
+        }
+        Err(e) => return Err(format!("cassette {key}: {e}")),
+    };
+    serde_json::from_str(&s)
+        .map(Ok)
+        .map_err(|e| format!("cassette {key}: {e}"))
 }
 
 fn write_cassette(dir: &Path, c: &Cassette) -> Result<(), String> {
     let path = dir.join(format!("{}.json", cassette_key(&c.request)));
+    let tmp = path.with_extension("json.tmp");
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             std::fs::write(
-                &path,
+                &tmp,
                 serde_json::to_string_pretty(c).expect("json serializes"),
             )
+        })
+        .and_then(|_| {
+            if path.exists() {
+                std::fs::remove_file(&tmp)
+            } else {
+                std::fs::rename(&tmp, &path)
+            }
         })
         .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -220,13 +238,23 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         Ok(k) => k,
         Err(e) => return (Err(e), 0, 0),
     };
-    if over_budget(&LIVE_SPENT) {
-        stop_over_budget();
+    // Past the cap, `serve --live` keeps serving but posts nothing more.
+    if let Err(e) = charge(
+        &mut LIVE_SPENT.lock().expect("budget lock is never poisoned"),
+        Some(0.0),
+    ) {
+        return (Err(e), 0, 0);
     }
     let start = Instant::now();
     let (response, retries) = post(&key, body).await;
     let latency_ms = start.elapsed().as_millis() as u64;
     let result = response.and_then(|response| {
+        let (input, output) = tokens(&response);
+        let model = body["model"].as_str().expect("caller sets model");
+        charge(
+            &mut LIVE_SPENT.lock().expect("budget lock is never poisoned"),
+            cost(model, input, output),
+        )?;
         let c = Cassette {
             request: body.clone(),
             response,
@@ -236,19 +264,6 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         write_cassette(dir, &c)?;
         Ok(c.response)
     });
-    if let Ok(r) = &result {
-        let (input, output) = tokens(r);
-        let model = body["model"].as_str().expect("caller sets model");
-        // An unpriced model cannot be budgeted, so it stops the take.
-        let Some(usd) = cost(model, input, output) else {
-            eprintln!("{model} has no price, so live spend cannot be capped; stopping");
-            std::process::exit(3)
-        };
-        charge(&LIVE_SPENT, usd);
-        if over_budget(&LIVE_SPENT) {
-            stop_over_budget();
-        }
-    }
     (result, latency_ms, retries)
 }
 
@@ -446,12 +461,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn live_budget_stops_once_past_five_dollars() {
-        let spent = Mutex::new(0.0);
-        charge(&spent, LIVE_BUDGET_USD);
-        assert!(!over_budget(&spent), "exactly the cap has not passed it");
-        charge(&spent, 0.01);
-        assert!(over_budget(&spent), "passing the cap stops the take");
+    fn charge_accumulates_under_the_cap_and_refuses_past_it_or_unpriced() {
+        let mut spent = 0.0;
+        charge(&mut spent, Some(1.0)).unwrap();
+        charge(&mut spent, Some(LIVE_BUDGET_USD - 1.0)).unwrap();
+        assert_eq!(spent, LIVE_BUDGET_USD, "exactly the cap has not passed it");
+        assert!(charge(&mut spent, Some(0.01)).is_err(), "passing the cap");
+        assert!(charge(&mut 0.0, None).is_err(), "unpriced cannot be capped");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_mode_fails_on_a_corrupt_cassette_instead_of_rerecording() {
+        let dir = temp_dir("live-corrupt");
+        let path = dir.join(format!("{}.json", cassette_key(&body())));
+        std::fs::write(&path, "{").unwrap();
+        let ctx = Ctx {
+            mode: Mode::Live,
+            ..replay_ctx(&dir, "live-corrupt")
+        };
+        // Tests run without .env, so a POST attempt would fail on the missing API key instead.
+        let err = call(&ctx, Role::Planner, &body()).await.unwrap_err();
+        assert!(err.starts_with("cassette "), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 
     #[tokio::test(flavor = "current_thread")]
