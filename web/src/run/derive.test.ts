@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { RunEvent } from "@/wire/api";
 import fixture from "@/wire/fixtures/events.json";
 import { event } from "@/wire/schema";
-import { deriveRun } from "./derive";
+import { deriveRun, fieldOrigin } from "./derive";
 
 const parse = (xs: unknown[]) => xs.map((e) => event.parse(e));
 const approved = parse(fixture.approved);
@@ -199,4 +199,23 @@ test("a run without a plan still finishes with its cart and telemetry", () => {
 	expect(run.state).toBe("finished");
 	expect(run.cart).toEqual([{ id: "p04", qty: 1 }]);
 	expect(run.telemetry).toHaveLength(1);
+});
+
+test("a write that commits before the run fails still shows the cart", () => {
+	const run = deriveRun([
+		...upTo(approved, "write_committed"),
+		{ type: "run_failed", error: "replay miss" },
+	]);
+	expect(run.state).toBe("failed");
+	expect(run.cart).toEqual([{ id: "p03", qty: 1 }]);
+});
+
+test("a record field is trusted only with a trusted label and no untrusted one", () => {
+	const tool = "search_products";
+	const trusted = { Trusted: { tool, field: "id" } };
+	const untrusted = { Untrusted: { tool, field: "id", record_id: "p01" } };
+	expect(fieldOrigin([trusted], "p01", "id")).toBe("trusted");
+	expect(fieldOrigin(["User"], "p01", "id")).toBe("untrusted");
+	expect(fieldOrigin([trusted], "p01", "title")).toBe("untrusted");
+	expect(fieldOrigin([trusted, untrusted], "p01", "id")).toBe("untrusted");
 });

@@ -97,6 +97,20 @@ export function summary(v: unknown, max = Number.POSITIVE_INFINITY) {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+export const fieldOrigin = (sources: Source[], id: string, field: string) =>
+	sources.some(
+		(s) => typeof s === "object" && "Trusted" in s && s.Trusted.field === field,
+	) &&
+	!sources.some(
+		(s) =>
+			typeof s === "object" &&
+			"Untrusted" in s &&
+			s.Untrusted.record_id === id &&
+			s.Untrusted.field === field,
+	)
+		? "trusted"
+		: "untrusted";
+
 export const opName = {
 	call_read: "читання",
 	extract: "витяг",
@@ -182,6 +196,7 @@ export function deriveRun(events: RunEvent[]) {
 				break;
 			case "write_committed":
 				settle();
+				cart = cartBody.parse(e.result).cart;
 				break;
 			case "telemetry":
 				telemetry.push({
@@ -248,9 +263,9 @@ export function deriveRun(events: RunEvent[]) {
 		const order = [...ancestors].sort((x, y) => x - y);
 		const terms = order.flatMap((i) => {
 			const s = steps[i];
-			return s.op === "call_read"
-				? Object.values(s.args).flatMap((x) => ("lit" in x ? [x.lit] : []))
-				: [];
+			const q =
+				s.op === "call_read" && s.tool === "search_products" && s.args.query;
+			return q && "lit" in q ? [q.lit] : [];
 		});
 		return [
 			...(terms.length

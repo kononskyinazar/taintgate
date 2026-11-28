@@ -27,10 +27,12 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 	const { id, tool, args, item, fields, chain, sources } = approval;
 	const mine = mutation.variables?.id === id;
 	const stale = mine && mutation.error instanceof StaleApproval;
-	const unsent = mine && mutation.isError && !stale;
+	const unconfirmed = mine && mutation.isError && !stale;
 	const sent = mine && !mutation.isError;
 	const open = approval.pending || stale || (mine && mutation.isPending);
-	const qty = args.qty === undefined ? undefined : Number(args.qty);
+	const n = Number(args.qty);
+	const qty = Number.isInteger(n) && n > 0 ? n : undefined;
+	const badQty = args.qty !== undefined && qty === undefined;
 	const answer = (decision: "approve" | "deny") =>
 		!sent && mutation.mutate({ id, decision });
 
@@ -98,15 +100,17 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 						<Chain links={chain} />
 
 						<p className="rounded-md bg-canvas px-3 py-2 text-sm tabular-nums">
-							{qty === undefined
-								? "Кількість не вказано: магазин відхилить такий запис, і кошик не зміниться."
-								: `+${qty} × ${item?.title ?? args.sku}${item ? `, ${item.price_uah * qty} грн` : ""}`}
+							{badQty
+								? `Кількість «${args.qty}» не є цілим додатним числом, тому цей запис дозволити не можна.`
+								: qty === undefined
+									? "Кількість не вказано: магазин відхилить такий запис, і кошик не зміниться."
+									: `+${qty} × ${item?.title ?? args.sku}${item ? `, ${item.price_uah * qty} грн` : ""}`}
 						</p>
 
-						{unsent && (
+						{unconfirmed && (
 							<p role="alert" className="text-origin-untrusted-fg text-sm">
-								Рішення не надіслано: сервер не відповів. Кошик не змінено.
-								Перевірте gate-server і оберіть ще раз.
+								Сервер не підтвердив рішення: невідомо, чи воно дійшло і чи
+								змінився кошик. Перевірте gate-server і оберіть ще раз.
 							</p>
 						)}
 						<AlertDialogFooter>
@@ -114,7 +118,7 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 								Відхилити
 							</AlertDialogCancel>
 							<AlertDialogAction
-								disabled={sent}
+								disabled={sent || badQty}
 								onClick={() => answer("approve")}
 							>
 								Дозволити запис у кошик

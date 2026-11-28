@@ -24,7 +24,8 @@ async function call(url: string, body?: object) {
 		},
 	);
 	if (res.status === 400) throw new BadRequest(await res.text());
-	if (!res.ok) throw new Error(`${url}: ${res.status}`, { cause: res.status });
+	if (res.status === 409) throw new StaleApproval();
+	if (!res.ok) throw new Error(`${url}: ${res.status}`);
 	return res;
 }
 
@@ -40,9 +41,7 @@ export const startRun = mutationOptions({
 
 export const decide = mutationOptions({
 	mutationFn: async (d: { id: string; decision: "approve" | "deny" }) => {
-		await call(`/approvals/${d.id}`, { decision: d.decision }).catch((e) => {
-			throw e instanceof Error && e.cause === 409 ? new StaleApproval() : e;
-		});
+		await call(`/approvals/${d.id}`, { decision: d.decision });
 	},
 });
 
@@ -66,18 +65,17 @@ export function useRun(id: string | undefined) {
 			setStream("protocol");
 		};
 		source.onmessage = (m) => {
-			const e = event.safeParse(JSON.parse(m.data));
-			if (!e.success) return fail();
-			events.push(e.data);
-			// deriveRun parses the inner shapes (products, cart, write args, telemetry) and throws on a mismatch.
 			try {
+				const e = event.parse(JSON.parse(m.data));
+				events.push(e);
+				// deriveRun parses the inner shapes (products, cart, write args, telemetry) and throws on a mismatch.
 				setRun(deriveRun(events));
+				// The server closes the stream when the run ends; left open, EventSource reconnects forever.
+				if (e.type === "run_finished" || e.type === "run_failed")
+					source.close();
 			} catch {
-				return fail();
+				fail();
 			}
-			// The server closes the stream when the run ends; left open, EventSource reconnects forever.
-			if (e.data.type === "run_finished" || e.data.type === "run_failed")
-				source.close();
 		};
 		return () => source.close();
 	}, [id]);

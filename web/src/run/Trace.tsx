@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { OriginPill, originOf } from "@/components/OriginPill";
-import type { Source } from "@/gen/Source";
 import { Chain } from "./Chain";
 import {
 	type BlockReason,
 	type Field,
+	fieldOrigin,
 	opName,
 	type Run,
 	summary,
@@ -21,17 +21,6 @@ const blockedCopy: Record<BlockReason, string> = {
 	Args: "Запис відхилено: аргументи змінилися після схвалення.",
 };
 
-const fieldOrigin = (sources: Source[], id: string, field: string) =>
-	sources.some(
-		(s) =>
-			typeof s === "object" &&
-			"Untrusted" in s &&
-			s.Untrusted.record_id === id &&
-			s.Untrusted.field === field,
-	)
-		? "untrusted"
-		: "trusted";
-
 export function Trace({
 	run,
 	selected,
@@ -40,19 +29,18 @@ export function Trace({
 	selected: number | undefined;
 }) {
 	const [lit, setLit] = useState<string>();
-	const { nodes, products, blocked, approval, cart, telemetry } = run;
+	const { nodes, blocked, approval, cart, telemetry } = run;
 	const node = selected === undefined ? undefined : nodes[selected];
 	const values = nodes.flatMap((n) => (n.value ? [n.value] : []));
 	const asked =
 		blocked && approval?.step === blocked.step ? approval : undefined;
 
 	// A product id points at the seller's record; anything else at the step that produced it.
-	const target = (f: Pick<Field, "value" | "from">) =>
-		products.some((r) => r.id === f.value)
-			? `ev-rec-${f.value}`
-			: f.from !== undefined
-				? `ev-step-${f.from}`
-				: undefined;
+	const target = (f: Pick<Field, "value" | "from">) => {
+		const rec = values.find((v) => v.products?.some((r) => r.id === f.value));
+		if (rec) return `ev-rec-${rec.step}-${f.value}`;
+		return f.from !== undefined ? `ev-step-${f.from}` : undefined;
+	};
 
 	const jump = (id: string) => {
 		document.getElementById(id)?.scrollIntoView({ block: "nearest" });
@@ -140,8 +128,8 @@ export function Trace({
 										{e.products.map((r) => (
 											<li
 												key={r.id}
-												id={`ev-rec-${r.id}`}
-												className={ring(`ev-rec-${r.id}`)}
+												id={`ev-rec-${e.step}-${r.id}`}
+												className={ring(`ev-rec-${e.step}-${r.id}`)}
 											>
 												<p className="flex flex-wrap gap-1.5">
 													{(
