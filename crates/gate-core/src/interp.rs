@@ -1,7 +1,7 @@
 //! Runs a `Plan` without I/O: tools, models and the human's decision all live behind `World`.
 
-use crate::trust::{label_record, Row};
-use crate::{call_write, declassify, extract, pick_llm, ApprovalToken, Arg, Args, Labeled, Op, PickMode, Plan, Rejected, Source, Trusted, Write, WriteArgs};
+use crate::trust::{extract, label_record, pick_llm, Row};
+use crate::{call_write, declassify, ApprovalToken, Arg, Args, Labeled, Op, PickMode, Plan, Rejected, Source, Trusted, Write, WriteArgs};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 

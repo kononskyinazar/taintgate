@@ -8,3 +8,4 @@ runs/
 web/test-results/
 web/playwright-report/
 web/e2e/screenshots/
+docs/

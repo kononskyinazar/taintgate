@@ -6,5 +6,4 @@ mod trust;
 pub use approval::{approve, call_write, declassify, ApprovalToken, Rejected, Trusted, Write, WriteArgs};
 pub use interp::{run, Outcome, World};
 pub use labels::{Labeled, Source};
-pub use trust::{extract, label_record, pick_llm};
 pub use plan::{Arg, Args, Op, PickMode, Plan, Step};

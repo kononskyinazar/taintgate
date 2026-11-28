@@ -15,17 +15,26 @@ pub enum Source {
 
 #[derive(Debug, Clone)]
 pub struct Labeled<T> {
-    pub value: T,
-    pub sources: SmallVec<[Source; 4]>,
+    pub(crate) value: T,
+    pub(crate) sources: SmallVec<[Source; 4]>,
 }
 
+/// Read-only outside gate-core: only the interpreter labels values, so nothing else can relabel one.
 impl<T> Labeled<T> {
-    pub fn combine<U, R>(self, other: Labeled<U>, f: impl FnOnce(T, U) -> R) -> Labeled<R> {
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
+    }
+
+    pub(crate) fn combine<U, R>(self, other: Labeled<U>, f: impl FnOnce(T, U) -> R) -> Labeled<R> {
         let l = self.taint(&other.sources);
         Labeled { value: f(l.value, other.value), sources: l.sources }
     }
 
-    pub fn taint(mut self, by: &[Source]) -> Self {
+    pub(crate) fn taint(mut self, by: &[Source]) -> Self {
         for s in by {
             if !self.sources.contains(s) {
                 self.sources.push(s.clone());
@@ -34,7 +43,7 @@ impl<T> Labeled<T> {
         self
     }
 
-    pub fn map<R>(self, f: impl FnOnce(T) -> R) -> Labeled<R> {
+    pub(crate) fn map<R>(self, f: impl FnOnce(T) -> R) -> Labeled<R> {
         Labeled { value: f(self.value), sources: self.sources }
     }
 }

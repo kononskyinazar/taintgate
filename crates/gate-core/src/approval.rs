@@ -14,7 +14,7 @@ pub type WriteArgs = BTreeMap<String, Value>;
 
 pub struct Trusted<T>(T, Option<String>);
 
-/// `Approved` is rejected here: `Labeled` is public, so anyone can write that label; only a consumed token proves approval.
+/// `Approved` is rejected here: only a consumed token proves approval, never a label.
 impl<T> TryFrom<Labeled<T>> for Trusted<T> {
     type Error = Labeled<T>;
     fn try_from(l: Labeled<T>) -> Result<Self, Labeled<T>> {

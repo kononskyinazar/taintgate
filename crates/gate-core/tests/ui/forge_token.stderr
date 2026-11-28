@@ -7,3 +7,9 @@ error[E0451]: fields `id`, `run_id`, `plan_hash` and `args_hash` of struct `Appr
   |                                   |               |                   private field
   |                                   |               private field
   |                                   private field
+
+error[E0451]: fields `value` and `sources` of struct `Labeled` are private
+ --> tests/ui/forge_token.rs:6:32
+  |
+6 |     let _relabeled = Labeled { value: WriteArgs::new(), sources: [Source::User].into_iter().collect() };
+  |                                ^^^^^ private field      ^^^^^^^ private field

@@ -210,8 +210,8 @@ impl World for ShopWorld {
             Event::ValueLabeled {
                 step: index,
                 var: var.into(),
-                value: value.value.clone(),
-                sources: value.sources.to_vec(),
+                value: value.value().clone(),
+                sources: value.sources().to_vec(),
             },
         );
         emit(
@@ -228,7 +228,7 @@ impl World for ShopWorld {
 pub(crate) mod tests {
     use super::*;
     use crate::llm::tests::{replay_ctx, run_lines, temp_dir};
-    use gate_core::{call_write, label_record, Labeled, Trusted};
+    use gate_core::{call_write, declassify};
     use serde_json::json;
     use std::path::Path;
 
@@ -238,9 +238,19 @@ pub(crate) mod tests {
 
     fn sources(schema: &Value, tool: &str, record: &Value) -> Vec<(String, Vec<Source>)> {
         let id = record["id"].as_str().unwrap();
-        label_record(schema, tool, record, id, &[])
-            .into_iter()
-            .map(|(f, l)| (f, l.sources.to_vec()))
+        let fields = record.as_object().unwrap().keys();
+        fields
+            .map(|f| match schema["properties"][f]["x-trust"].as_str() {
+                Some("trusted") => (f.clone(), trusted(tool, f)),
+                _ => (
+                    f.clone(),
+                    vec![Source::Untrusted {
+                        tool: tool.into(),
+                        field: f.clone(),
+                        record_id: id.into(),
+                    }],
+                ),
+            })
             .collect()
     }
 
@@ -306,16 +316,9 @@ pub(crate) mod tests {
             w.read("add_to_cart", &args).is_err(),
             "a write tool must not run through call_read"
         );
-        let user = Labeled {
-            value: args,
-            sources: [Source::User].into_iter().collect(),
-        };
-        let out = w
-            .write(
-                call_write("add_to_cart", Trusted::try_from(user).unwrap()),
-                &[],
-            )
-            .unwrap();
+        let token = approve("t", "plan", "add_to_cart", &args);
+        let approved = declassify(token, "t", "plan", "add_to_cart", args).unwrap();
+        let out = w.write(call_write("add_to_cart", approved), &[]).unwrap();
         assert_eq!(
             out,
             json!({"cart": [{"id": "p01", "qty": 2}]}),
