@@ -537,13 +537,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (name, v) in [("runs", run), ("events", events), ("eval", eval)] {
             // Run ids embed the clock, token ids a process-wide counter, and the cassette dir the pid; pinning keeps reruns byte-identical.
-            // The token is matched with its key: `{run}-{counter}` can equal the approval id `{run}-1`.
             let s = serde_json::to_string_pretty(&v)
                 .unwrap()
-                .replace(
-                    &format!("\"token_id\": \"{token}\""),
-                    "\"token_id\": \"token-1\"",
-                )
+                .replace(&token, "token-1")
                 .replace(&id, "run-1")
                 .replace(&denied_id, "run-2")
                 .replace(&failed_id, "run-3")

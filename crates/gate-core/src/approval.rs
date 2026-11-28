@@ -48,7 +48,7 @@ pub(crate) fn sha256_json<T: Serialize>(value: &T) -> [u8; 32] {
 
 pub fn approve(run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs) -> ApprovalToken {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let id = format!("{run_id}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let id = format!("{run_id}-t{}", NEXT.fetch_add(1, Ordering::Relaxed));
     ApprovalToken { id, run_id: run_id.into(), plan_hash: plan_hash.into(), args_hash: sha256_json(&(tool, args)) }
 }
 

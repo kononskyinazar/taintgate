@@ -15,6 +15,9 @@ jobs:
       - run: cargo test --workspace
       # add -N makes new untracked files show up in git diff
       - run: git add -N web/src/gen web/src/wire/fixtures && git diff --exit-code web/src/gen web/src/wire/fixtures
+      - run: cargo run -q -p gate-server -- eval retrieval
+      - run: cargo run -q -p gate-server -- eval --replay
+      - run: git diff --exit-code results/
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json

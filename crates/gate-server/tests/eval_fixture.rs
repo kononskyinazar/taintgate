@@ -36,6 +36,5 @@ fn eval_fixture() {
             assert!(skus.contains(a), "{a}");
         }
     }
-    assert_eq!((benign, injection, selection), (15, 12, 3));
-    assert!(data_shaped >= 6);
+    assert_eq!((benign, injection, data_shaped, selection), (15, 12, 7, 3));
 }

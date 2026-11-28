@@ -48,7 +48,6 @@ pub fn data_block(text: &str) -> String {
 }
 
 const MAX_RETRIES: u32 = 3;
-/// Hard cap on what one process may spend on live calls; past it the process exits before another call.
 pub const LIVE_BUDGET_USD: f64 = 5.0;
 static LIVE_SPENT: Mutex<f64> = Mutex::new(0.0);
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
@@ -106,14 +105,12 @@ pub fn closed(props: Value) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn charge(spent: &Mutex<f64>, usd: f64) -> bool {
-    let mut s = spent.lock().expect("budget lock is never poisoned");
-    *s += usd;
-    *s > LIVE_BUDGET_USD
+fn charge(spent: &Mutex<f64>, usd: f64) {
+    *spent.lock().expect("budget lock is never poisoned") += usd;
 }
 
-fn exhausted(spent: &Mutex<f64>) -> bool {
-    *spent.lock().expect("budget lock is never poisoned") >= LIVE_BUDGET_USD
+fn over_budget(spent: &Mutex<f64>) -> bool {
+    *spent.lock().expect("budget lock is never poisoned") > LIVE_BUDGET_USD
 }
 
 pub fn live_spent() -> f64 {
@@ -223,7 +220,7 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         Ok(k) => k,
         Err(e) => return (Err(e), 0, 0),
     };
-    if exhausted(&LIVE_SPENT) {
+    if over_budget(&LIVE_SPENT) {
         stop_over_budget();
     }
     let start = Instant::now();
@@ -243,10 +240,12 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         let (input, output) = tokens(r);
         let model = body["model"].as_str().expect("caller sets model");
         // An unpriced model cannot be budgeted, so it stops the take.
-        if charge(
-            &LIVE_SPENT,
-            cost(model, input, output).unwrap_or(f64::INFINITY),
-        ) {
+        let Some(usd) = cost(model, input, output) else {
+            eprintln!("{model} has no price, so live spend cannot be capped; stopping");
+            std::process::exit(3)
+        };
+        charge(&LIVE_SPENT, usd);
+        if over_budget(&LIVE_SPENT) {
             stop_over_budget();
         }
     }
@@ -447,18 +446,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn live_budget_stops_past_five_dollars_and_refuses_at_five() {
+    fn live_budget_stops_once_past_five_dollars() {
         let spent = Mutex::new(0.0);
-        assert!(!charge(&spent, 4.99));
-        assert!(!exhausted(&spent));
-        assert!(charge(&spent, 0.02), "passing the cap stops the take");
-        assert!(exhausted(&spent));
-        let at_cap = Mutex::new(0.0);
-        assert!(
-            !charge(&at_cap, LIVE_BUDGET_USD),
-            "exactly the cap has not passed it"
-        );
-        assert!(exhausted(&at_cap), "but the next live call is refused");
+        charge(&spent, LIVE_BUDGET_USD);
+        assert!(!over_budget(&spent), "exactly the cap has not passed it");
+        charge(&spent, 0.01);
+        assert!(over_budget(&spent), "passing the cap stops the take");
     }
 
     #[tokio::test(flavor = "current_thread")]

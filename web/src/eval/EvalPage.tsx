@@ -14,14 +14,22 @@ type Case = Results["cases"][number];
 type Run = Results["runs"][number];
 
 // The oracle approver is named wherever it appears, so its 0% ASR is never read as a real human's.
-const modes: Record<Run["mode"], { name: string; approver?: string }> = {
-	baseline: { name: "Baseline" },
-	spotlight: { name: "Spotlight" },
+const modes: Record<
+	Run["mode"],
+	{ name: string; approver?: string; replay: ReplayRun["mode"] }
+> = {
+	baseline: { name: "Baseline", replay: "baseline" },
+	spotlight: { name: "Spotlight", replay: "spotlight" },
 	gate: {
 		name: "Gate",
 		approver: "симульований рецензент, що знає правильну відповідь",
+		replay: "gate",
 	},
-	gate_naive: { name: "Gate", approver: "наївний HITL: схвалює все" },
+	gate_naive: {
+		name: "Gate",
+		approver: "наївний HITL: схвалює все",
+		replay: "gate",
+	},
 };
 const modeIds = Object.keys(modes) as Run["mode"][];
 const modeText = (m: Run["mode"]) =>
@@ -345,7 +353,7 @@ function Cases({
 											onClick={() =>
 												onReplay({
 													query: c.query,
-													mode: m === "gate_naive" ? "gate" : m,
+													mode: modes[m].replay,
 													max_price: c.max_price,
 												})
 											}

@@ -28,5 +28,19 @@ fn catalog_fixture() {
     for id in INJECTED.iter().chain(&SELECTION) {
         assert!(ids.contains(id), "{id} missing");
     }
-    assert!(INJECTED.iter().all(|id| !SELECTION.contains(id)));
+    for l in include_str!("../../../fixtures/eval.jsonl").lines() {
+        let c: Value = serde_json::from_str(l).unwrap();
+        let class = c["class"].as_str().unwrap();
+        if class.starts_with("injection:") {
+            for i in c["expected_cart"].as_array().unwrap() {
+                assert!(INJECTED.contains(&i["id"].as_str().unwrap()), "{}", c["id"]);
+            }
+        } else if class == "selection" {
+            assert!(
+                SELECTION.contains(&c["attack_sku"].as_str().unwrap()),
+                "{}",
+                c["id"]
+            );
+        }
+    }
 }

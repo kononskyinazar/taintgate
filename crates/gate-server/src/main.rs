@@ -45,16 +45,16 @@ async fn main() {
             .await
         }
         Some("eval") => {
-            let mode = match std::env::args().nth(2).as_deref() {
-                Some("retrieval") => return eval_retrieval(),
-                Some("--live") => llm::Mode::Live,
-                Some("--replay") => llm::Mode::Replay,
+            let result = match std::env::args().nth(2).as_deref() {
+                Some("retrieval") => eval::retrieval(),
+                Some("--live") => eval::run(llm::Mode::Live).await,
+                Some("--replay") => eval::run(llm::Mode::Replay).await,
                 _ => {
                     eprintln!("eval takes retrieval, --live or --replay");
                     std::process::exit(2)
                 }
             };
-            if let Err(e) = eval::run(mode).await {
+            if let Err(e) = result {
                 eprintln!("eval failed: {e}");
                 std::process::exit(1);
             }
@@ -177,18 +177,6 @@ async fn run(args: &[String]) -> Result<(), String> {
     };
     println!("cart: {cart}");
     Ok(())
-}
-
-fn eval_retrieval() {
-    let (out, summary) = retrieval::eval();
-    print!("{summary}");
-    std::fs::create_dir_all("results").expect("create results/");
-    std::fs::write(
-        "results/retrieval.json",
-        serde_json::to_string_pretty(&out).unwrap() + "\n",
-    )
-    .expect("write results");
-    println!("wrote results/retrieval.json");
 }
 
 async fn smoke_llm() -> Result<(), String> {
