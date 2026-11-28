@@ -5,3 +5,6 @@ web/dist/
 .DS_Store
 .claude/worktrees/
 runs/
+web/test-results/
+web/playwright-report/
+web/e2e/screenshots/

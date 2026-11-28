@@ -74,7 +74,7 @@ mod tests {
     /// Denies every approval and returns the provenance each prompt showed.
     async fn run_plan(d: &Path, plan: &str) -> (Result<Outcome, String>, Vec<Vec<Source>>) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let deny = Box::new(move |_: &str, _: &WriteArgs, s: &[Source]| {
+        let deny = Box::new(move |_: usize, _: &str, _: &WriteArgs, s: &[Source]| {
             tx.send(s.to_vec()).unwrap();
             Some(false)
         });

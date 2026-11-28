@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
+use ts_rs::TS;
 
 /// A run blocked on an unanswered approval holds a thread, so it gives up and counts as a deny.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
@@ -42,7 +43,7 @@ impl App {
     fn approval(&self, ctx: &llm::Ctx) -> Approve {
         let (pending, run_id, log, mut n) =
             (self.pending.clone(), ctx.id.clone(), ctx.log.clone(), 0);
-        Box::new(move |tool, args, sources| {
+        Box::new(move |step, tool, args, sources| {
             n += 1;
             let id = format!("{run_id}-{n}");
             let (tx, rx) = mpsc::channel();
@@ -51,6 +52,7 @@ impl App {
                 &log,
                 Event::ApprovalRequired {
                     id: id.clone(),
+                    step,
                     tool: tool.into(),
                     args: json!(args),
                     sources: sources.to_vec(),
@@ -84,23 +86,43 @@ pub async fn serve(ctx: llm::Ctx) {
         .expect("http server");
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy, TS)]
 #[serde(rename_all = "lowercase")]
-enum Mode {
+#[ts(export)]
+pub enum Mode {
     Gate,
     Baseline,
     Spotlight,
 }
 
-#[derive(Deserialize)]
-struct NewRun {
+/// The body of `POST /runs`.
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct NewRun {
     query: String,
     mode: Mode,
+    #[ts(optional, type = "number")]
     max_price: Option<u64>,
+    #[serde(default)]
+    live: bool,
 }
 
-async fn start_run(State(app): State<App>, Json(run): Json<NewRun>) -> Json<Value> {
+async fn start_run(
+    State(app): State<App>,
+    Json(run): Json<NewRun>,
+) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    let mode = match (run.live, app.ctx.mode) {
+        (false, _) => llm::Mode::Replay,
+        (true, llm::Mode::Live) => llm::Mode::Live,
+        (true, llm::Mode::Replay) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Живий режим вимкнено: сервер запущено без --live. Вимкніть «Живий режим» або перезапустіть сервер командою serve --live.",
+            ))
+        }
+    };
     let ctx = llm::Ctx {
+        mode,
         id: crate::correlation_id(),
         log: Log::default(),
         ..app.ctx.clone()
@@ -125,7 +147,7 @@ async fn start_run(State(app): State<App>, Json(run): Json<NewRun>) -> Json<Valu
             },
         );
     });
-    Json(json!({ "id": id }))
+    Ok(Json(json!({ "id": id })))
 }
 
 async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value), String> {
@@ -176,6 +198,7 @@ enum Decision {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Decide {
     decision: Decision,
 }
@@ -337,13 +360,27 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn http_live_run_on_a_replay_server_is_rejected() {
+        let (url, app) = start("http-live", root().join("cassettes")).await;
+        let resp = reqwest::Client::new()
+            .post(format!("{url}/runs"))
+            .json(&json!({"query": "q", "mode": "gate", "live": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400);
+        assert!(resp.text().await.unwrap().contains("serve --live"));
+        assert!(app.runs.lock().unwrap().is_empty(), "no run started");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn http_approval_resolves_a_pending_write_once() {
         let (url, app) = start("http-approval", root().join("cassettes")).await;
         let ctx = replay_ctx(&temp_dir("http-approval-run"), "r1");
         let mut approve = app.approval(&ctx);
         let decided = tokio::task::spawn_blocking(move || {
             let args = WriteArgs::from([("sku".into(), json!("p37"))]);
-            approve("add_to_cart", &args, &[Source::ControlUntrusted])
+            approve(2, "add_to_cart", &args, &[Source::ControlUntrusted])
         });
         let asked = {
             let mut rx = ctx.log.subscribe();
@@ -354,7 +391,19 @@ mod tests {
         assert_eq!(asked["args"], json!({"sku": "p37"}));
         assert_eq!(asked["sources"], json!(["ControlUntrusted"]));
         let id = asked["id"].as_str().unwrap();
-        assert_eq!(post_decision(&url, id, "approve").await, 200);
+        let edited = reqwest::Client::new()
+            .post(format!("{url}/approvals/{id}"))
+            .json(&json!({"decision": "approve", "args": {"sku": "p08", "qty": "5"}}))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(edited, 422, "a decision cannot carry edited args");
+        assert_eq!(
+            post_decision(&url, id, "approve").await,
+            200,
+            "still pending"
+        );
         assert_eq!(
             decided.await.unwrap(),
             Some(true),
@@ -435,6 +484,71 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn wire_fixtures_record_every_event_and_response_body() {
+        let (url, app) = start("wire-fixtures", seller_cassettes("wire-fixtures")).await;
+        let run: Value = reqwest::Client::new()
+            .post(format!("{url}/runs"))
+            .json(&json!({"query": SELLER_Q, "mode": "gate"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = run["id"].as_str().unwrap().to_string();
+        let asked = wait_until(&app, &id, |last| {
+            finished(last) || matches!(last, Some(Event::ApprovalRequired { .. }))
+        })
+        .await;
+        assert_eq!(
+            post_decision(&url, asked["id"].as_str().unwrap(), "approve").await,
+            200
+        );
+        let approved = sse_data(&events_body(&url, &id, None).await);
+        let token = approved
+            .iter()
+            .find_map(|e| {
+                e["sources"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|s| s["Approved"]["token_id"].as_str())
+            })
+            .expect("the approved write labels its value with the token")
+            .to_string();
+
+        let (denied, _, approval) = decide_seller_run("wire-fixtures-deny", "deny").await;
+        let denied_id = approval.rsplit_once('-').unwrap().0.to_string();
+
+        let empty = temp_dir("wire-fixtures-empty");
+        let (url, app) = start("wire-fixtures-fail", empty.clone()).await;
+        let failed_id = new_run(&url, json!({"query": SELLER_Q, "mode": "gate"})).await;
+        wait_until(&app, &failed_id, finished).await;
+        let failed = sse_data(&events_body(&url, &failed_id, None).await);
+        assert_eq!(failed.last().unwrap()["type"], "run_failed");
+
+        let eval: Value = reqwest::get(format!("{url}/eval"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let events = json!({"approved": approved, "denied": denied, "failed": failed});
+        let dir = root().join("web/src/wire/fixtures");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, v) in [("runs", run), ("events", events), ("eval", eval)] {
+            // Run ids embed the clock, token ids a process-wide counter, and the cassette dir the pid; pinning keeps reruns byte-identical.
+            let s = serde_json::to_string_pretty(&v)
+                .unwrap()
+                .replace(&token, "token-1")
+                .replace(&id, "run-1")
+                .replace(&denied_id, "run-2")
+                .replace(&failed_id, "run-3")
+                .replace(&empty.display().to_string(), "cassettes");
+            std::fs::write(dir.join(format!("{name}.json")), s + "\n").unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn approval_flow_approve_commits_the_seller_pick_once() {
         let (events, url, approval) = decide_seller_run("approval-flow-ok", "approve").await;
         let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
@@ -471,7 +585,7 @@ mod tests {
         assert_eq!(
             events[n - 3..],
             [
-                json!({"type": "write_blocked", "outcome": "Denied"}),
+                json!({"type": "write_blocked", "outcome": "Denied", "timed_out": false}),
                 json!({"type": "node_state", "step": 2, "state": "blocked"}),
                 json!({"type": "run_finished", "outcome": "Denied", "cart": {"cart": []}}),
             ]

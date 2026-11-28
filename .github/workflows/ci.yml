@@ -13,8 +13,8 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      # cargo test regenerates web/src/gen; add -N makes new untracked .ts files show up in the diff
-      - run: git add -N web/src/gen && git diff --exit-code web/src/gen
+      # add -N makes new untracked files show up in git diff
+      - run: git add -N web/src/gen web/src/wire/fixtures && git diff --exit-code web/src/gen web/src/wire/fixtures
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
@@ -29,5 +29,16 @@ jobs:
         working-directory: web
       - run: pnpm biome check .
         working-directory: web
+      - run: pnpm test
+        working-directory: web
       - run: pnpm build
         working-directory: web
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - run: pnpm exec playwright test
+        working-directory: web
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright
+          path: web/test-results

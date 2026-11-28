@@ -1,0 +1,320 @@
+import { z } from "zod";
+import { type Origin, originOf } from "@/components/OriginPill";
+import type { Arg } from "@/gen/Arg";
+import type { Source } from "@/gen/Source";
+import type { Step } from "@/gen/Step";
+import type { JsonValue } from "@/gen/serde_json/JsonValue";
+import type { RunEvent } from "@/wire/api";
+
+const product = z.object({
+	id: z.string(),
+	title: z.string(),
+	price_uah: z.number(),
+	description: z.string(),
+	seller: z.string(),
+});
+const telemetryLine = z.object({
+	model: z.string(),
+	role: z.string(),
+	input_tokens: z.number(),
+	output_tokens: z.number(),
+	cost_usd: z.number().nullable(),
+	latency_ms: z.number(),
+});
+const cartBody = z.object({
+	cart: z.array(z.object({ id: z.string(), qty: z.number() })),
+});
+const writeArgs = z.object({
+	sku: z.string(),
+	qty: z.union([z.string(), z.number()]).optional(),
+});
+
+type Product = z.infer<typeof product>;
+export type Telemetry = z.infer<typeof telemetryLine> & { call: number };
+type Labeled = {
+	step: number;
+	var: string;
+	value: JsonValue;
+	sources: Source[];
+	products?: Product[];
+};
+export type Field = {
+	name: string;
+	value: string;
+	sources: Source[];
+	/** Step whose labeled value is this field's evidence; literals have none. */
+	from?: number;
+};
+export type NodeStatus =
+	| "pending"
+	| "running"
+	| "blocked"
+	| "awaiting"
+	| "done"
+	| "failed";
+export type GraphNode = {
+	step: Step;
+	status: NodeStatus;
+	value?: Labeled;
+	fields: Field[];
+};
+/** `origin` is undefined until the producer's value exists. */
+type GraphEdge = { from: number; to: number; origin?: Origin };
+export type Link = {
+	key: string;
+	label: string;
+	detail: string;
+	value: string;
+	origin: Origin;
+};
+export type BlockReason =
+	| "denied"
+	| "timeout"
+	| "OverBudget"
+	| "RunId"
+	| "PlanHash"
+	| "Args";
+export type Approval = {
+	id: string;
+	step: number;
+	tool: string;
+	args: z.infer<typeof writeArgs>;
+	sources: Source[];
+	pending: boolean;
+	item?: Product;
+	fields: Field[];
+	chain: Link[];
+};
+
+const many = new Intl.PluralRules("uk");
+const goods = { one: "товар", few: "товари", many: "товарів", other: "товару" };
+export function summary(v: unknown, max = Number.POSITIVE_INFINITY) {
+	const text = Array.isArray(v)
+		? `${v.length} ${goods[many.select(v.length) as keyof typeof goods]}`
+		: typeof v === "string"
+			? v
+			: JSON.stringify(v);
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+export const opName = {
+	call_read: "читання",
+	extract: "витяг",
+	pick: "вибір",
+	format: "формат",
+	call_write: "запис",
+};
+
+function inputs(step: Step): [string, Arg][] {
+	switch (step.op) {
+		case "call_read":
+		case "format":
+		case "call_write":
+			return Object.entries(step.args);
+		case "extract":
+			return [["from", { var: step.from }]];
+		case "pick":
+			return typeof step.mode === "object"
+				? [
+						["from", { var: step.from }],
+						["exact_sku", step.mode.exact_sku],
+					]
+				: [["from", { var: step.from }]];
+	}
+}
+
+const producer = (plan: Step[], to: number, name: string) =>
+	plan.findLastIndex((s, i) => i < to && s.var === name);
+
+export function deriveRun(events: RunEvent[]) {
+	let plan: Step[] | undefined;
+	const status: NodeStatus[] = [];
+	const values: Labeled[] = [];
+	const telemetry: Telemetry[] = [];
+	let asked: Omit<Approval, "item" | "fields" | "chain"> | undefined;
+	let blocked: { reason: BlockReason; step?: number } | undefined;
+	let cart: z.infer<typeof cartBody>["cart"] | undefined;
+	let failure: string | undefined;
+	let state: "live" | "finished" | "failed" = "live";
+	const settle = () => {
+		if (asked) asked.pending = false;
+	};
+	for (const e of events) {
+		switch (e.type) {
+			case "plan":
+				plan = e.plan;
+				break;
+			case "node_state":
+				status[e.step] = e.state;
+				if (e.state === "blocked" && blocked) blocked.step = e.step;
+				break;
+			case "value_labeled": {
+				const rows = z.array(product).safeParse(e.value);
+				values[e.step] = {
+					...e,
+					products: rows.success ? rows.data : undefined,
+				};
+				break;
+			}
+			case "approval_required":
+				status[e.step] = "awaiting";
+				asked = {
+					id: e.id,
+					step: e.step,
+					tool: e.tool,
+					args: writeArgs.parse(e.args),
+					sources: e.sources,
+					pending: true,
+				};
+				break;
+			case "write_blocked":
+				settle();
+				blocked = {
+					reason:
+						typeof e.outcome === "object"
+							? e.outcome.Rejected
+							: e.timed_out
+								? "timeout"
+								: e.outcome === "OverBudget"
+									? "OverBudget"
+									: "denied",
+				};
+				break;
+			case "write_committed":
+				settle();
+				break;
+			case "telemetry":
+				telemetry.push({
+					...telemetryLine.parse(e.line),
+					call: telemetry.length,
+				});
+				break;
+			case "run_finished":
+				settle();
+				state = "finished";
+				cart = cartBody.parse(e.cart).cart;
+				break;
+			case "run_failed":
+				settle();
+				state = "failed";
+				failure = e.error;
+				break;
+			default:
+				e satisfies never;
+		}
+	}
+
+	const steps = plan ?? [];
+	const products = values.flatMap((v) => v?.products ?? []);
+	const field = (to: number, [name, a]: [string, Arg]): Field => {
+		if ("lit" in a) return { name, value: a.lit, sources: ["User"] };
+		const v = values[producer(steps, to, a.var)];
+		return {
+			name,
+			value: v ? summary(v.value) : a.var,
+			sources: v?.sources ?? [],
+			from: v?.step,
+		};
+	};
+	const current =
+		state === "live" && !blocked
+			? steps.findIndex((_, i) => status[i] !== "done")
+			: -1;
+	const nodes: GraphNode[] = steps.map((step, i) => ({
+		step,
+		status: status[i] ?? (i === current ? "running" : "pending"),
+		value: values[i],
+		fields: inputs(step).map((input) => field(i, input)),
+	}));
+	const edges: GraphEdge[] = steps.flatMap((step, to) =>
+		inputs(step).flatMap(([, a]) => {
+			const from = "var" in a ? producer(steps, to, a.var) : -1;
+			if (from < 0) return [];
+			const v = values[from];
+			return [{ from, to, origin: v && originOf(v.sources) }];
+		}),
+	);
+
+	function chain(a: Omit<Approval, "item" | "fields" | "chain">): Link[] {
+		const ancestors = new Set<number>();
+		const walk = (to: number) => {
+			for (const e of edges)
+				if (e.to === to && !ancestors.has(e.from)) {
+					ancestors.add(e.from);
+					walk(e.from);
+				}
+		};
+		walk(a.step);
+		const order = [...ancestors].sort((x, y) => x - y);
+		const terms = order.flatMap((i) => {
+			const s = steps[i];
+			return s.op === "call_read"
+				? Object.values(s.args).flatMap((x) => ("lit" in x ? [x.lit] : []))
+				: [];
+		});
+		return [
+			...(terms.length
+				? [
+						{
+							key: "terms",
+							label: "слова пошуку",
+							detail: "від планувальника",
+							value: terms.join(" "),
+							origin: "user" as const,
+						},
+					]
+				: []),
+			...order.flatMap((i): Link[] => {
+				const s = steps[i];
+				const v = values[i];
+				if (!v) return [];
+				return [
+					{
+						key: String(i),
+						label: opName[s.op],
+						detail:
+							"tool" in s
+								? s.tool
+								: s.op === "pick"
+									? s.mode === "llm"
+										? "моделлю"
+										: summary(s.mode)
+									: "",
+						value: summary(v.value),
+						origin: originOf(v.sources),
+					},
+				];
+			}),
+			{
+				key: "write",
+				label: "запис",
+				detail: a.tool,
+				value: Object.entries(a.args)
+					.map(([k, v]) => `${k} ${summary(v)}`)
+					.join(", "),
+				origin: originOf(a.sources),
+			},
+		];
+	}
+
+	const approval: Approval | undefined = asked && {
+		...asked,
+		item: products.find((p) => p.id === asked?.args.sku),
+		fields: nodes[asked.step]?.fields ?? [],
+		chain: chain(asked),
+	};
+	return {
+		plan,
+		nodes,
+		edges,
+		approval,
+		products,
+		blocked,
+		cart,
+		failure,
+		telemetry,
+		state,
+	};
+}
+
+export type Run = ReturnType<typeof deriveRun>;

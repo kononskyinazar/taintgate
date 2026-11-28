@@ -25,6 +25,7 @@ pub enum Event {
     },
     ApprovalRequired {
         id: String,
+        step: usize,
         tool: String,
         args: Value,
         sources: Vec<Source>,
@@ -36,6 +37,7 @@ pub enum Event {
     },
     WriteBlocked {
         outcome: Outcome,
+        timed_out: bool,
     },
     Telemetry {
         line: Value,

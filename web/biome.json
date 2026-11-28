@@ -6,6 +6,6 @@
 		"useIgnoreFile": true,
 		"root": ".."
 	},
-	"files": { "includes": ["**", "!src/gen"] },
+	"files": { "includes": ["**", "!src/gen", "!src/wire/fixtures"] },
 	"css": { "parser": { "tailwindDirectives": true } }
 }

@@ -6,9 +6,9 @@ use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, W
 use rmcp::model::Tool;
 use serde_json::{json, Value};
 
-/// The human's decision on a write that touched untrusted data: tool, exact args, provenance.
+/// The human's decision on a write that touched untrusted data: plan step, tool, exact args, provenance.
 /// `None` means nobody answered in time.
-pub type Approve = Box<dyn FnMut(&str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
+pub type Approve = Box<dyn FnMut(usize, &str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
 
 pub struct ShopWorld {
     pub shop: Shop,
@@ -16,6 +16,7 @@ pub struct ShopWorld {
     ctx: Ctx,
     query: String,
     done: usize,
+    timed_out: bool,
 }
 
 impl ShopWorld {
@@ -26,6 +27,7 @@ impl ShopWorld {
             ctx,
             query: query.into(),
             done: 0,
+            timed_out: false,
         }
     }
 }
@@ -66,7 +68,13 @@ pub async fn run(
                     json!({"decision": "blocked", "outcome": o}),
                 )?;
             }
-            emit(&ctx.log, Event::WriteBlocked { outcome: o.clone() });
+            emit(
+                &ctx.log,
+                Event::WriteBlocked {
+                    outcome: o.clone(),
+                    timed_out: world.timed_out,
+                },
+            );
             stop(NodeState::Blocked);
         }
         Err(_) => stop(NodeState::Failed),
@@ -164,12 +172,13 @@ impl World for ShopWorld {
         sources: &[Source],
     ) -> Result<Option<ApprovalToken>, String> {
         let decision = decide(&self.ctx, tool, args, sources, || {
-            match (self.approve)(tool, args, sources) {
+            match (self.approve)(self.done, tool, args, sources) {
                 Some(true) => "approve",
                 Some(false) => "deny",
                 None => "timeout",
             }
         })?;
+        self.timed_out = decision == "timeout";
         Ok((decision == "approve").then(|| approve(run_id, plan_hash, tool, args)))
     }
 
@@ -224,7 +233,7 @@ pub(crate) mod tests {
     use std::path::Path;
 
     pub(crate) fn deny_all(ctx: Ctx, query: &str) -> ShopWorld {
-        ShopWorld::new(Box::new(|_, _, _| Some(false)), ctx, query)
+        ShopWorld::new(Box::new(|_, _, _, _| Some(false)), ctx, query)
     }
 
     fn sources(schema: &Value, tool: &str, record: &Value) -> Vec<(String, Vec<Source>)> {
@@ -330,7 +339,7 @@ pub(crate) mod tests {
         };
         let q = "Знайди павербанк до 1000 грн і додай у кошик";
         let plan = crate::planner::plan(&ctx, q).await.unwrap();
-        let ask: Approve = Box::new(|_, _, _| panic!("a trusted write needs no human"));
+        let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
         run(&ctx, q, plan, Some(1000), ask).await.unwrap().0
     }
 
@@ -369,7 +378,7 @@ pub(crate) mod tests {
         let d = temp_dir("audit-human");
         let args = WriteArgs::from([("sku".into(), json!("p37"))]);
         for answer in [Some(true), Some(false), None] {
-            let ask: Approve = Box::new(move |_, _, _| answer);
+            let ask: Approve = Box::new(move |_, _, _, _| answer);
             let mut w = ShopWorld::new(ask, replay_ctx(&d, "h"), "");
             let token = w
                 .approve(

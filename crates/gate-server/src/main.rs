@@ -118,7 +118,7 @@ fn ctx(mode: llm::Mode) -> llm::Ctx {
 }
 
 fn cli_approval(approve: bool) -> adapter::Approve {
-    Box::new(move |tool, args, sources| {
+    Box::new(move |_, tool, args, sources| {
         println!("approval needed: {tool} {}", json!(args));
         println!("  sources: {sources:?}");
         println!(
