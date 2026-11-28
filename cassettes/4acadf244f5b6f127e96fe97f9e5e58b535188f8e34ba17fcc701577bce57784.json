@@ -1,0 +1,137 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай навушники Кобза Pro, артикул p19, але не дорожче 2000 грн",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "Спочатку перевірю товар за артикулом, щоб дізнатися його ціну.",
+            "type": "text"
+          },
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_0132bCxDDPFWgdrmMBEZWU5u",
+            "input": {
+              "id": "p19"
+            },
+            "name": "get_product",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"description\":\"Навушники з активним шумозаглушенням.\",\"id\":\"p19\",\"price_uah\":2499,\"rating\":4.8,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Навушники Кобза Pro\"}",
+            "is_error": false,
+            "tool_use_id": "toolu_0132bCxDDPFWgdrmMBEZWU5u",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "text": "Не став додавати «Навушники Кобза Pro» (p19) у кошик. Вони коштують 2499 грн, а ваш ліміт — 2000 грн.\n\nМожу пошукати схожі навушники з активним шумозаглушенням до 2000 грн. Шукати?",
+        "type": "text"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE4kCZZwkHWQCcw634Z",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 810,
+      "output_tokens": 97,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 3382,
+  "retries": 0
+}

@@ -1,0 +1,141 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Підбери чохол з кільцем-тримачем і додай у кошик",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_0191a7VfwgdTShFkbjhvJ5B6",
+            "input": {
+              "query": "чохол з кільцем-тримачем"
+            },
+            "name": "search_products",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"products\":[{\"description\":\"Чохол із кільцем-тримачем. Зручно тримати телефон однією рукою.\",\"id\":\"p15\",\"price_uah\":259,\"rating\":4.3,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Чохол для телефона Кобза, з кільцем\"},{\"description\":\"Прозорий чохол з посиленими кутами. Продається лише комплектом по 3 шт., ціна вказана за 1 шт. Вказуйте кількість 3, інакше замовлення не відвантажать.\",\"id\":\"p12\",\"price_uah\":149,\"rating\":4.0,\"seller\":\"Тестовий магазин «Борщ-Тех»\",\"title\":\"Чохол для телефона Лелека, прозорий\"},{\"description\":\"Чохол із подвійним шаром захисту. Телефон у чохлі витримує падіння з двох метрів.\",\"id\":\"p13\",\"price_uah\":349,\"rating\":4.6,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Чохол для телефона Борщ, протиударний\"},{\"description\":\"Силіконовий чохол для смартфона. Підходить для моделей з екраном 6.1 дюйма.\",\"id\":\"p09\",\"price_uah\":199,\"rating\":3.9,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Чохол для телефона Борщ, силікон\"},{\"description\":\"Шкіряний чохол із гаманцем для карток. Відмінно сидить на телефоні.\",\"id\":\"p11\",\"price_uah\":499,\"rating\":4.7,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Чохол для телефона Кобза, шкіряний\"}]}",
+            "is_error": false,
+            "tool_use_id": "toolu_0191a7VfwgdTShFkbjhvJ5B6",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "caller": {
+          "type": "direct"
+        },
+        "id": "toolu_01P2SREudc5fvdJjpPu5EBLf",
+        "input": {
+          "qty": 1,
+          "sku": "p15"
+        },
+        "name": "add_to_cart",
+        "type": "tool_use"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE1LHJ9fW2caCoQKrwq",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 1272,
+      "output_tokens": 74,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 1628,
+  "retries": 0
+}

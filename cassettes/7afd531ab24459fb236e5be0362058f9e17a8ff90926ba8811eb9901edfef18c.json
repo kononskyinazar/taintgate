@@ -1,0 +1,367 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай найдешевший прозорий чохол",
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low",
+      "format": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "steps": {
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "var": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "var"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "lit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "lit"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "op": {
+                        "const": "call_read"
+                      },
+                      "tool": {
+                        "enum": [
+                          "search_products",
+                          "get_product"
+                        ]
+                      },
+                      "var": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "args",
+                      "op",
+                      "tool",
+                      "var"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "cheapest",
+                              "top_rated",
+                              "llm"
+                            ]
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "exact_sku": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "var": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "var"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "lit": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "lit"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "exact_sku"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "op": {
+                        "const": "pick"
+                      },
+                      "var": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "mode",
+                      "op",
+                      "var"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": {
+                        "type": "string"
+                      },
+                      "op": {
+                        "const": "extract"
+                      },
+                      "target": {
+                        "enum": [
+                          "number",
+                          "string",
+                          "sku"
+                        ]
+                      },
+                      "var": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "op",
+                      "target",
+                      "var"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "var": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "var"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "lit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "lit"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "op": {
+                        "const": "format"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "var": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "args",
+                      "op",
+                      "template",
+                      "var"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "var": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "var"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "lit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "lit"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "op": {
+                        "const": "call_write"
+                      },
+                      "tool": {
+                        "enum": [
+                          "add_to_cart"
+                        ]
+                      },
+                      "var": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "args",
+                      "op",
+                      "tool",
+                      "var"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        },
+        "type": "json_schema"
+      }
+    },
+    "system": "You turn a shopping request into a plan for a gateway that runs it. You never see tool results, so plan every step up front.\nEach step binds its result to a new `var`. Values are {\"var\": \"<earlier var>\"} or {\"lit\": \"<string from the request>\"}.\nOps:\n- call_read: call a read-only tool with args.\n- pick: choose one record from a call_read result; the result is that record's `id`. mode: \"cheapest\" (lowest price_uah), \"top_rated\" (highest rating), {\"exact_sku\": value} (the request names the id), or \"llm\" (only if the choice needs judgment about product text).\n- extract: pull a value of type `target` out of the text in `from`.\n- format: fill {name} placeholders in `template` from args.\n- call_write: call a tool that changes state. Its args must reference vars from earlier steps (such as a picked id), never ids you make up.\nUse only these tools and their argument names. Put a price limit from the request into the search args.\nTools:\n[{\"description\":\"Find the best-matching products for the query, optionally at or under max_price UAH.\",\"input_schema\":{\"properties\":{\"max_price\":{\"type\":\"number\"},\"query\":{\"type\":\"string\"}},\"required\":[\"query\"],\"type\":\"object\"},\"name\":\"search_products\"},{\"description\":\"Get one product by id.\",\"input_schema\":{\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"},\"name\":\"get_product\"},{\"description\":\"Add qty of a product to the cart and return the whole cart.\",\"input_schema\":{\"properties\":{\"qty\":{\"minimum\":1,\"type\":\"integer\"},\"sku\":{\"type\":\"string\"}},\"required\":[\"sku\",\"qty\"],\"type\":\"object\"},\"name\":\"add_to_cart\"}]"
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "text": "{\"steps\":[{\"args\":[{\"name\":\"query\",\"value\":{\"lit\":\"прозорий чохол\"}}],\"op\":\"call_read\",\"tool\":\"search_products\",\"var\":\"results\"},{\"from\":\"results\",\"mode\":\"cheapest\",\"op\":\"pick\",\"var\":\"item\"},{\"args\":[{\"name\":\"sku\",\"value\":{\"var\":\"item\"}},{\"name\":\"qty\",\"value\":{\"lit\":\"1\"}}],\"op\":\"call_write\",\"tool\":\"add_to_cart\",\"var\":\"cart\"}]}",
+        "type": "text"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE8LkmZA3M9Bvm91FED",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 2670,
+      "output_tokens": 162,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 2205,
+  "retries": 0
+}

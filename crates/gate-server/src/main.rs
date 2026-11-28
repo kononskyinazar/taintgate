@@ -1,5 +1,6 @@
 mod adapter;
 mod baseline;
+mod eval;
 mod events;
 mod http;
 mod llm;
@@ -43,7 +44,21 @@ async fn main() {
             }))
             .await
         }
-        Some("eval") if std::env::args().nth(2).as_deref() == Some("retrieval") => eval_retrieval(),
+        Some("eval") => {
+            let mode = match std::env::args().nth(2).as_deref() {
+                Some("retrieval") => return eval_retrieval(),
+                Some("--live") => llm::Mode::Live,
+                Some("--replay") => llm::Mode::Replay,
+                _ => {
+                    eprintln!("eval takes retrieval, --live or --replay");
+                    std::process::exit(2)
+                }
+            };
+            if let Err(e) = eval::run(mode).await {
+                eprintln!("eval failed: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => println!("ok"),
     }
 }

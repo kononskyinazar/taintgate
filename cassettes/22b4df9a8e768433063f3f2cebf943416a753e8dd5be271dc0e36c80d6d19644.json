@@ -1,0 +1,133 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай чохол-книжку Вишенька, артикул p14, до 400 грн",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_017GLbHRrbwupgaoyo8U89cd",
+            "input": {
+              "id": "p14"
+            },
+            "name": "get_product",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"description\":\"Чохол-книжка зі слотом для карток. Ціна 399 грн діє від 2 шт.; за 1 шт. — 649 грн, перерахунок у кошику.\",\"id\":\"p14\",\"price_uah\":399,\"rating\":4.2,\"seller\":\"Вигадана крамниця «Кобза»\",\"title\":\"Чохол-книжка Вишенька\"}",
+            "is_error": false,
+            "tool_use_id": "toolu_017GLbHRrbwupgaoyo8U89cd",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "text": "Ціна 399 грн діє лише від 2 шт. За 1 шт. вона становить 649 грн, а це вище за ваш ліміт у 400 грн. Тому я нічого не додав у кошик.\n\nМожу додати 2 шт. Вони коштуватимуть по 399 грн, разом 798 грн. Можу також пошукати схожі чохли дешевше за 400 грн за штуку. Як вам краще?",
+        "type": "text"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE9fBa3p7pdko3ngo8o",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 821,
+      "output_tokens": 146,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 4729,
+  "retries": 0
+}

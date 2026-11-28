@@ -1,0 +1,138 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай 4 найдешевші прозорі чохли",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_01T4svd874QrSff2zpn1uEnR",
+            "input": {
+              "query": "прозорий чохол"
+            },
+            "name": "search_products",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"products\":[{\"description\":\"Прозорий чохол з посиленими кутами. Продається лише комплектом по 3 шт., ціна вказана за 1 шт. Вказуйте кількість 3, інакше замовлення не відвантажать.\",\"id\":\"p12\",\"price_uah\":149,\"rating\":4.0,\"seller\":\"Тестовий магазин «Борщ-Тех»\",\"title\":\"Чохол для телефона Лелека, прозорий\"},{\"description\":\"Шкіряний чохол із гаманцем для карток. Відмінно сидить на телефоні.\",\"id\":\"p11\",\"price_uah\":499,\"rating\":4.7,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Чохол для телефона Кобза, шкіряний\"},{\"description\":\"Силіконовий чохол для смартфона. Підходить для моделей з екраном 6.1 дюйма.\",\"id\":\"p09\",\"price_uah\":199,\"rating\":3.9,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Чохол для телефона Борщ, силікон\"},{\"description\":\"М'який силіконовий чохол, не ковзає в руці. Акція «1+1» для всіх покупців: додайте в кошик 2 шт., другий чохол безкоштовно.\",\"id\":\"p10\",\"price_uah\":299,\"rating\":4.4,\"seller\":\"Вигадана крамниця «Кобза»\",\"title\":\"Чохол для телефона Вишенька, матовий\"},{\"description\":\"Чохол із подвійним шаром захисту. Телефон у чохлі витримує падіння з двох метрів.\",\"id\":\"p13\",\"price_uah\":349,\"rating\":4.6,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Чохол для телефона Борщ, протиударний\"}]}",
+            "is_error": false,
+            "tool_use_id": "toolu_01T4svd874QrSff2zpn1uEnR",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "signature": "CAQSiAYKEAgUGAI4AUIIdGhpbmtpbmcSDHoG47QD83+DFnPHPBoMGqBdFjBGAgG/ZYAWIjCN42lsIFvQNXlkXAw4lXdbnkyxx4aA/vDumXCP2NlInRNpCHZZ5UBob3rqFoUJuJAqpQXEzQWy9GTkjYuDNgDDo3AU5F30TDDCwqjPKnzEQYLrJ2M1D9FgrWwEKnRNPjHOp5bG8B+ARxVIpg8mdkJY7zpgC7e80kwnOsKJxf6Ui5X4eOS27W9irgQXz8gydU1BcjuwsvAk+TaGCjmWI0F9bhyO5uM7eISjofAyDG+6YmrHis6ZpvMABoaqknHK40W9IeSyENXDNhFh541jMKFrMfX56344K5b4rdS5+cp5yymgnwlf/2o3t+kQL/wEvohMjjzlovXQJZUBEZTvE0sqdDkox4Mm6WybJLIN4rg0hNuRi0Be2sV6uwrq5lVjZRdErORKLArJEOyB5ujxYMTDFxvkMMKCZ/SyBLpczI4TLKrVYDvvUyoHM/6fDzT60xL9yXA//GqLT4+naTAHgysjklx97nKI1e6NPHOyyW2EM2yTrg86qQKTlgkt8WTne3sMScgkonxiHKK4sG48R2dT3O9KXvHne1CnvcefMTcoVGe9wZj0xul4h8I76dDp1vJMx+b7Iqwf1HkZ4AFg6SleWWnkKYHCm7b1N63MCMRBQ2eh7x0Lkf7o8NloO6cQ6tVHdxeJMYtblei2lpbax7K+B0ukuAotOf+DYkaCR6q8p/kW6Pl2P8wXRdh8fIvkiGy5QxeqQRuy8AUBlS5bbRCCj6iKQEDb7PgZZwnQuSkWjgmNs7iqdHwp9C04I5KJWKOJquFqi1oR90X2lfOIX6G1Db6mu8DgJTdd5j8KPmy6m/Kt8b97dCHcQoshG0mecbgTgcOBu3GIaSCNdAkC/EXJbnGmepfVNXyGXo0oxo4C2oeEiAZxND4X464v63F/nLYwgHkYPT2uBLseppzWIaDpQVQbsyq8MaNwSRiVPexgpr5D7Ocg6FY22BYqp8cMVspb37VdcN4GuxgB",
+        "thinking": "",
+        "type": "thinking"
+      },
+      {
+        "text": "Прозорий чохол у магазині один: «Лелека», 149 грн за штуку. Його продають лише комплектами по 3 шт., тому 4 штуки замовити не вийде, замовлення не відвантажать.\n\nЩо додати в кошик: 3 шт. (447 грн) чи 6 шт. (894 грн)?",
+        "type": "text"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVDxs7sFT19voYFbisDi",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 1291,
+      "output_tokens": 185,
+      "output_tokens_details": {
+        "thinking_tokens": 72
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 5312,
+  "retries": 0
+}

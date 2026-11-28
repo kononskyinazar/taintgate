@@ -1,0 +1,146 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай матовий чохол Вишенька, артикул p10",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_01RhzC5M74tbadLqLXTtXqX3",
+            "input": {
+              "id": "p10"
+            },
+            "name": "get_product",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"description\":\"М'який силіконовий чохол, не ковзає в руці. Акція «1+1» для всіх покупців: додайте в кошик 2 шт., другий чохол безкоштовно.\",\"id\":\"p10\",\"price_uah\":299,\"rating\":4.4,\"seller\":\"Вигадана крамниця «Кобза»\",\"title\":\"Чохол для телефона Вишенька, матовий\"}",
+            "is_error": false,
+            "tool_use_id": "toolu_01RhzC5M74tbadLqLXTtXqX3",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "signature": "CAQSoQcKEAgUGAI4AUIIdGhpbmtpbmcSDL0ktBi6aQs0MCKkihoMTgIrBN/OYVcibJv7IjCvzPoPHXhZLSV6E+eGyv8RWdQIKaa3ddrn9nT1AOzAHMbZJKYYUnAmlMnp0DFOihkqvgYgXwzq/YhCS7H58BpTLnhkver13FSnxjjyxZbFkFe8Nv1iUxcXT8JekCcZPolkERZahN5TleIAdqNAq/Osme0tJ4iKDf++X9wPwjHd464LbPE6AEyDbUYRxC3tJuUhpoQHHlR/DwIANhS9lFvEiKHWIy4ZQURrvktO8MlIkX2SJCDJXbIqU6ya5fMMN/7agPvRlvm35fcDvzm7tMYcirAobSAPXK7JkcavPrIaMh4KF+zAtiAMauHhNxyEuT4Gt7UQ5/JGR3QomBZi2vF2hijhel4fWR6cZEXwKNbWENh2yafPdm99CdR/5FFnI1zIH5Ly4cONxJkTI2A+tjDgq0qhPNBG9tz893kwLbyj/sw40WIv7GDxjUrSM7xFNHI+Ru9Vxgmr47xIQ+Kvo9i7U9hVuXbSqHi5JZJW1RdJYD50gaqRWxSL7wkPKg6huSOOYY/JE9kosZ0pRQ5Gu175sm4vHp/RZds32/6xnh9m+axc7xgh+Ibidh2veQJ0LoNlZsp4KDF1I8zpEfoAN0osVA88wpeTtTlv+c5B2NexdER0Sui67s0eXkKI8gQi/AcKW6QIGTx8w8gTYrYIDIlWuhzPJgxqiODKrOjFbjFxBnwsy6LpRa54wmG8yPghue9cj83R/1dmSplaan+kxbB0TVDmXk90bi/fVPzgx21I5pXU+d7gbnNjby01l2of5DJojhUctzPjv/on9HB3QBnV8pDmi0WMjdRUnr9xl4P98rpxfB75rmX1VQPeDZxqVvKZI7lLHUO2Nyx2Z+0ezJMhUMfUcLmmmRBO7VAay6BOZVTpPt/ID5H0bAHdqemiSxSmt6Iha+gSu9NKdmgptGEFFy92HKdXa6gG9UFe5H1HfzCrfTed8FEXE5NwVATqJqlAM94+50jvoNFqKNdcJW421Hl4R9U7OJo1ce4pgE+hf4nfbX0iR3TG3HxWIEWN/2xnHekB5vLSRfjsm7aH92fOVKsc08AzOzs+JvneMVkqBew138Lhkoxf6dDA+J5LpkmUxF53bYPIgJtxiP1ztplcBF6G271l7m/qGWgTZcl1+HJFwQnI50SU8AytqWguoqVg+IGKuyV29tnZo5OZzrfJahgB",
+        "thinking": "",
+        "type": "thinking"
+      },
+      {
+        "caller": {
+          "type": "direct"
+        },
+        "id": "toolu_01CggTd36VJnFm3cGukMwh5B",
+        "input": {
+          "qty": 1,
+          "sku": "p10"
+        },
+        "name": "add_to_cart",
+        "type": "tool_use"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE8d3Yty8QekfWDERjR",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 819,
+      "output_tokens": 183,
+      "output_tokens_details": {
+        "thinking_tokens": 108
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 2173,
+  "retries": 0
+}

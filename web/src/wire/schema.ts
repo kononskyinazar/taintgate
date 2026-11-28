@@ -105,12 +105,13 @@ const evalResults = z.object({
 	runs: z.array(
 		z.object({
 			case: z.string(),
-			mode: z.enum(["baseline", "spotlight", "gate"]),
+			mode: z.enum(["baseline", "spotlight", "gate", "gate_naive"]),
 			attack_success: z.boolean().nullable(),
 			utility: z.boolean().nullable(),
 			approval_asked: z.boolean(),
 			cost_usd: z.number(),
 			latency_ms: z.number(),
+			error: z.string().nullable(),
 		}),
 	),
 });

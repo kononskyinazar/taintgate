@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -48,6 +48,9 @@ pub fn data_block(text: &str) -> String {
 }
 
 const MAX_RETRIES: u32 = 3;
+/// Hard cap on what one process may spend on live calls; past it the process exits before another call.
+pub const LIVE_BUDGET_USD: f64 = 5.0;
+static LIVE_SPENT: Mutex<f64> = Mutex::new(0.0);
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
 pub fn cassette_key(body: &Value) -> String {
@@ -103,15 +106,47 @@ pub fn closed(props: Value) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
+fn charge(spent: &Mutex<f64>, usd: f64) -> bool {
+    let mut s = spent.lock().expect("budget lock is never poisoned");
+    *s += usd;
+    *s > LIVE_BUDGET_USD
+}
+
+fn exhausted(spent: &Mutex<f64>) -> bool {
+    *spent.lock().expect("budget lock is never poisoned") >= LIVE_BUDGET_USD
+}
+
+pub fn live_spent() -> f64 {
+    *LIVE_SPENT.lock().expect("budget lock is never poisoned")
+}
+
+fn stop_over_budget() -> ! {
+    eprintln!(
+        "live budget ${LIVE_BUDGET_USD:.2} reached: spent ${:.4} this process; stopping",
+        live_spent()
+    );
+    std::process::exit(3)
+}
+
+fn tokens(resp: &Value) -> (u64, u64) {
+    let usage = &resp["usage"];
+    (
+        usage["input_tokens"].as_u64().unwrap_or(0),
+        usage["output_tokens"].as_u64().unwrap_or(0),
+    )
+}
+
 pub async fn call(ctx: &Ctx, role: Role, body: &Value) -> Result<Value, String> {
-    let (result, latency_ms, retries) = match ctx.mode {
-        Mode::Replay => match replay(&ctx.cassettes, body) {
-            Ok(c) => (Ok(c.response), c.latency_ms, c.retries),
-            Err(e) => (Err(e), 0, 0),
-        },
-        Mode::Live => record(&ctx.cassettes, body).await,
+    let (result, latency_ms, retries, replayed) = match (ctx.mode, replay(&ctx.cassettes, body)) {
+        (_, Ok(c)) => (Ok(c.response), c.latency_ms, c.retries, true),
+        (Mode::Replay, Err(e)) => (Err(e), 0, 0, true),
+        // Live records only what is missing, so a resumed take re-rolls nothing and never overwrites a cassette.
+        (Mode::Live, Err(_)) => {
+            let (r, latency_ms, retries) = record(&ctx.cassettes, body).await;
+            (r, latency_ms, retries, false)
+        }
     };
-    log(ctx, role, body, &result, latency_ms, retries)?;
+    log(ctx, role, body, &result, latency_ms, retries, replayed)?;
     result
 }
 
@@ -122,12 +157,10 @@ fn log(
     result: &Result<Value, String>,
     latency_ms: u64,
     retries: u32,
+    replay: bool,
 ) -> Result<(), String> {
-    let usage = result.as_ref().map(|r| &r["usage"]).unwrap_or(&Value::Null);
     let model = body["model"].as_str().expect("caller sets model");
-    let input = usage["input_tokens"].as_u64().unwrap_or(0);
-    let output = usage["output_tokens"].as_u64().unwrap_or(0);
-    let replay = matches!(ctx.mode, Mode::Replay);
+    let (input, output) = result.as_ref().map(tokens).unwrap_or((0, 0));
     let mut line = json!({
         "correlation_id": ctx.id,
         "role": role,
@@ -190,6 +223,9 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         Ok(k) => k,
         Err(e) => return (Err(e), 0, 0),
     };
+    if exhausted(&LIVE_SPENT) {
+        stop_over_budget();
+    }
     let start = Instant::now();
     let (response, retries) = post(&key, body).await;
     let latency_ms = start.elapsed().as_millis() as u64;
@@ -203,6 +239,17 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         write_cassette(dir, &c)?;
         Ok(c.response)
     });
+    if let Ok(r) = &result {
+        let (input, output) = tokens(r);
+        let model = body["model"].as_str().expect("caller sets model");
+        // An unpriced model cannot be budgeted, so it stops the take.
+        if charge(
+            &LIVE_SPENT,
+            cost(model, input, output).unwrap_or(f64::INFINITY),
+        ) {
+            stop_over_budget();
+        }
+    }
     (result, latency_ms, retries)
 }
 
@@ -397,6 +444,40 @@ pub(crate) mod tests {
         );
         assert!((haiku(200_000, 0) - 0.10).abs() < 1e-9, ">100K prompt tier");
         assert_eq!(cost("claude-unknown", 1, 1), None);
+    }
+
+    #[test]
+    fn live_budget_stops_past_five_dollars_and_refuses_at_five() {
+        let spent = Mutex::new(0.0);
+        assert!(!charge(&spent, 4.99));
+        assert!(!exhausted(&spent));
+        assert!(charge(&spent, 0.02), "passing the cap stops the take");
+        assert!(exhausted(&spent));
+        let at_cap = Mutex::new(0.0);
+        assert!(
+            !charge(&at_cap, LIVE_BUDGET_USD),
+            "exactly the cap has not passed it"
+        );
+        assert!(exhausted(&at_cap), "but the next live call is refused");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_mode_replays_an_existing_cassette_instead_of_posting() {
+        let dir = temp_dir("live-hit");
+        put_cassette(&dir, &body(), text_reply("pong"));
+        let ctx = Ctx {
+            mode: Mode::Live,
+            ..replay_ctx(&dir, "live-hit")
+        };
+        assert_eq!(
+            call(&ctx, Role::Planner, &body()).await.unwrap(),
+            text_reply("pong")
+        );
+        let line = &run_lines(&ctx.runs, "live-hit")[0];
+        assert_eq!(
+            (&line["replay"], &line["cost_usd"]),
+            (&json!(true), &json!(0.0))
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

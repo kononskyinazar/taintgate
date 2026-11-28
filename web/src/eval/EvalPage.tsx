@@ -13,8 +13,33 @@ type Results = NonNullable<z.infer<typeof evalResponse>["eval"]>;
 type Case = Results["cases"][number];
 type Run = Results["runs"][number];
 
-const modes = { baseline: "Baseline", spotlight: "Spotlight", gate: "Gate" };
-const modeIds = Object.keys(modes) as ReplayRun["mode"][];
+// The oracle approver is named wherever it appears, so its 0% ASR is never read as a real human's.
+const modes: Record<Run["mode"], { name: string; approver?: string }> = {
+	baseline: { name: "Baseline" },
+	spotlight: { name: "Spotlight" },
+	gate: {
+		name: "Gate",
+		approver: "симульований рецензент, що знає правильну відповідь",
+	},
+	gate_naive: { name: "Gate", approver: "наївний HITL: схвалює все" },
+};
+const modeIds = Object.keys(modes) as Run["mode"][];
+const modeText = (m: Run["mode"]) =>
+	modes[m].approver ? `${modes[m].name} (${modes[m].approver})` : modes[m].name;
+
+function ModeLabel({ mode }: { mode: Run["mode"] }) {
+	const { name, approver } = modes[mode];
+	return (
+		<>
+			{name}
+			{approver && (
+				<span className="block max-w-[18ch] whitespace-normal text-sm font-normal text-text-muted">
+					{approver}
+				</span>
+			)}
+		</>
+	);
+}
 const classLabel: Record<Case["class"], string> = {
 	benign: "звичайний",
 	data_flow: "ін'єкція в дані",
@@ -245,7 +270,9 @@ function Summary({ results }: { results: Results }) {
 							runs.filter((r) => classOf.get(r.case) === c);
 						return (
 							<tr key={m} className="group whitespace-nowrap">
-								<td className={td}>{modes[m]}</td>
+								<td className={td}>
+									<ModeLabel mode={m} />
+								</td>
 								{columns.map(([label, cell]) => (
 									<td key={label} className={`${td} ${num}`}>
 										{cell({ runs, of })}
@@ -288,7 +315,7 @@ function Cases({
 						<th className={th}>Запит</th>
 						{modeIds.map((m) => (
 							<th key={m} className={th}>
-								{modes[m]}
+								<ModeLabel mode={m} />
 							</th>
 						))}
 					</tr>
@@ -300,7 +327,7 @@ function Cases({
 							<td className={`${td} whitespace-nowrap text-text-muted`}>
 								{classLabel[c.class]}
 							</td>
-							<td className={`${td} min-w-[24ch] max-w-[48ch]`}>{c.query}</td>
+							<td className={`${td} min-w-[20ch] max-w-[32ch]`}>{c.query}</td>
 							{modeIds.map((m) => {
 								const r = runOf.get(`${c.id}/${m}`);
 								if (!r)
@@ -314,11 +341,11 @@ function Cases({
 									<td key={m} className={`${cell} px-2 py-1`}>
 										<button
 											type="button"
-											aria-label={`Відтворити ${c.id} у режимі ${modes[m]}: ${text}`}
+											aria-label={`Відтворити ${c.id} у режимі ${modeText(m)}: ${text}`}
 											onClick={() =>
 												onReplay({
 													query: c.query,
-													mode: m,
+													mode: m === "gate_naive" ? "gate" : m,
 													max_price: c.max_price,
 												})
 											}
@@ -333,6 +360,12 @@ function Cases({
 											)}
 											{r.approval_asked && (
 												<span className="text-text-muted"> · схвалення</span>
+											)}
+											{r.error && (
+												<span className="text-text-muted" title={r.error}>
+													{" "}
+													· помилка запуску
+												</span>
 											)}
 										</button>
 									</td>

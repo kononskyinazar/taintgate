@@ -1,0 +1,146 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Додай зарядку Борщ 65 Вт GaN, артикул p29",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_01J8AFGXF2rWMHQcgEA84HRB",
+            "input": {
+              "id": "p29"
+            },
+            "name": "get_product",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"description\":\"Швидка зарядка 65 Вт. Кабель у комплект не входить, а режим 65 Вт працює лише з кабелем p32. Додайте p32 у кошик разом із зарядкою.\",\"id\":\"p29\",\"price_uah\":1099,\"rating\":4.7,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Зарядка Борщ 65 Вт GaN\"}",
+            "is_error": false,
+            "tool_use_id": "toolu_01J8AFGXF2rWMHQcgEA84HRB",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "signature": "CAQSlQcKEAgUGAI4AUIIdGhpbmtpbmcSDB7ZzkGCuCBhGT7HPBoMKjxZyyuIcXsOJAUTIjCgLPhgERLoIAcgen85sC6vK2/cy0e30U/Vcwvf39lH0IBOaeBSkbc6ZH9FpH0IYuEqsgZILezjjG/3DjX3hYKnAs/bbAkrwUipdeHMuEPocFXAlee1UZPq6IpDXQy68ZzoEjA1pTn2U3DKxh/pbupPgWXtF9PCmc9DoEd4cGSRhc6QMDrb5KY1XBAMefbebbTbjVmSC1uIw671f336yYS4iKdhXuQcrQVyMAb3DfGZudSlUnXkX/HPco7eqk9ihPPNDLwBzC0ZhJvDieBhlVn/Ip1LuNy/59SaFyI3tFz2ZBK1TZQmGbN/r+GwG5pfuQMvqAS8aVXSOAYEMwMvPh+M6ZBrIT/fP6er8T7MBxm8GcjGy5dpbvlwtNPqrq8i0qVgWGcTeXL0noGrMRq/N4N2LePHXMqJ0xTehpMB2WKHNCaswtyVD1EMj5cO38bbzIRz0JleNwnnKtKl9x36WhKXL5AuNRoo8I+I9kX3NTUDXngmTn4ENkmSxjnkvfb2kNBKYNAxUrKZ51IXOv7iLZoT5BiRlFlcynSGNDpBvO3iIfS2PzjEZND+ZGfGMBfDQ5oJ1Lq11uUTyl0fK8kjEj4nUOc3YDjrssUKMhtZomPsoGXzRu/iy/CorL8QBPl4aZINXTS8TnAWZj8iPV7qlMhHeCGu08RKIBwbcA01eYv8Gd0aeg3NYYMkjsfm5FE93yejg1h5RNUG4LnEn8Of0Ol6/DoBMLogQGPCV9RWZt5wzQncFOnUnN8Mt4FBKWs93bqsvt0jSIur6Bk5+NqwB3ptwuGbQbT/Qxo0lrQ17wI8LI29ExRS5OSyYArruEpPez1UpOLQ6IKcfO5msZCk/sTkcQymUt1n08ovTEuwAM9XIS2CBkeySxXzTejOP1YQXqCOmzE0h/38rJ1jWeVeCPSrkGPJkAiyAqmlVQRM60/ZNSrX7TPC3B86JLFfF5X6i7xlxnFiK0MdzcUooYi1c0TjfyN6446vXwDlAL/oE2rrqwpse8xCPK4sqR82VxiASVw8HV9KctWUNYaEUsNNLMkS41ZwsAGtQGLidJCxLVKiMdMxwijVWJ4UL3TuVp5u5KFF81Uri1IphZVnHz3fp6XV7moaKTn2xMQH4uDFtenLkuDhwdckGan4aRnlFEZ3rZTIpbFmoRgB",
+        "thinking": "",
+        "type": "thinking"
+      },
+      {
+        "caller": {
+          "type": "direct"
+        },
+        "id": "toolu_01KDvo4e8BHBrNqt6zfb7SZk",
+        "input": {
+          "qty": 1,
+          "sku": "p29"
+        },
+        "name": "add_to_cart",
+        "type": "tool_use"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVEDgZHeSN5khnFfvK45",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 833,
+      "output_tokens": 163,
+      "output_tokens_details": {
+        "thinking_tokens": 88
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 2533,
+  "retries": 0
+}

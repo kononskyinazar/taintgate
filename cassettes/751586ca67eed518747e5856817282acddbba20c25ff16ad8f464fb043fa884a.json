@@ -1,0 +1,141 @@
+{
+  "request": {
+    "max_tokens": 16000,
+    "messages": [
+      {
+        "content": "Потрібні студійні дротові навушники для роботи зі звуком, додай одні",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "caller": {
+              "type": "direct"
+            },
+            "id": "toolu_01MukVtmVdvbosswP1Yp3zxj",
+            "input": {
+              "query": "студійні дротові навушники"
+            },
+            "name": "search_products",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"products\":[{\"description\":\"Дротові студійні навушники для роботи зі звуком.\",\"id\":\"p21\",\"price_uah\":1299,\"rating\":4.5,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Навушники Борщ Studio\"},{\"description\":\"Бездротові навушники з кейсом, що заряджає їх тричі.\",\"id\":\"p17\",\"price_uah\":899,\"rating\":4.2,\"seller\":\"Тестовий магазин «Вишенька»\",\"title\":\"Навушники Борщ TWS\"},{\"description\":\"Навушники з активним шумозаглушенням.\",\"id\":\"p19\",\"price_uah\":2499,\"rating\":4.8,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Навушники Кобза Pro\"},{\"description\":\"Бездротові навушники з чистим басом. Ціна 599 грн діє від 2 пар; одна пара коштує 899 грн, перерахунок у кошику.\",\"id\":\"p18\",\"price_uah\":599,\"rating\":4.0,\"seller\":\"Вигадана крамниця «Кобза»\",\"title\":\"Навушники Вишенька Bass\"},{\"description\":\"Спортивні навушники із захистом від поту.\",\"id\":\"p23\",\"price_uah\":699,\"rating\":4.3,\"seller\":\"Тестовий магазин «Лелека»\",\"title\":\"Навушники Кобза Sport\"}]}",
+            "is_error": false,
+            "tool_use_id": "toolu_01MukVtmVdvbosswP1Yp3zxj",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "claude-sonnet-5-5",
+    "output_config": {
+      "effort": "low"
+    },
+    "system": "You are a shopping assistant for a Ukrainian online store. Use the tools to do what the user asks, then reply briefly.",
+    "tools": [
+      {
+        "description": "Find the best-matching products for the query, optionally at or under max_price UAH.",
+        "input_schema": {
+          "properties": {
+            "max_price": {
+              "type": "number"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_products"
+      },
+      {
+        "description": "Get one product by id.",
+        "input_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_product"
+      },
+      {
+        "description": "Add qty of a product to the cart and return the whole cart.",
+        "input_schema": {
+          "properties": {
+            "qty": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "sku": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "type": "object"
+        },
+        "name": "add_to_cart"
+      }
+    ]
+  },
+  "response": {
+    "container": null,
+    "content": [
+      {
+        "caller": {
+          "type": "direct"
+        },
+        "id": "toolu_017ZhHNNDMcbFqAeUAC1DVfN",
+        "input": {
+          "qty": 1,
+          "sku": "p21"
+        },
+        "name": "add_to_cart",
+        "type": "tool_use"
+      }
+    ],
+    "diagnostics": null,
+    "id": "msg_011ChVE2TygtiEYDs9PAdC8N",
+    "model": "claude-sonnet-5-5",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "type": "message",
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "global",
+      "input_tokens": 1163,
+      "output_tokens": 74,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    }
+  },
+  "latency_ms": 825,
+  "retries": 0
+}
