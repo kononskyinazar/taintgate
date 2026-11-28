@@ -104,7 +104,7 @@ mono intern/
 ## Phase 1 — gate-core (the guarantee)
 
 ### P1-01 Origin labels
-- AC: `enum Source { User, Trusted { tool, field }, Untrusted { tool, field, record_id }, Approved { token_id } }`; `Labeled<T> { value: T, sources: SmallVec<[Source; 4]> }`; combining two labeled values unions sources.
+- AC: `enum Source { User, Trusted { tool, field }, Untrusted { tool, field, record_id }, Approved { token_id } }`; `Labeled<T> { value: T, sources: Vec<Source> }`; combining two labeled values unions sources.
 - Verify: `cargo test -p gate-core labels`
 
 ### P1-02 Plan AST

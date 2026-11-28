@@ -183,22 +183,22 @@ impl World for ShopWorld {
     }
 
     fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
-        if !WRITE_TOOLS.contains(&write.tool.as_str()) {
-            return Err(format!("`{}` is not a write tool", write.tool));
+        if !WRITE_TOOLS.contains(&write.tool()) {
+            return Err(format!("`{}` is not a write tool", write.tool()));
         }
         // An approved write already logged its proposal and decision in `approve`.
-        if write.approval.is_none() {
-            decide(&self.ctx, &write.tool, &write.args, sources, || "auto")?;
+        if write.approval().is_none() {
+            decide(&self.ctx, write.tool(), write.args(), sources, || "auto")?;
         }
-        let result = call(&self.shop, &write.tool, &write.args)?;
-        let args = json!(write.args);
+        let result = call(&self.shop, write.tool(), write.args())?;
+        let args = json!(write.args());
         commit(
             &self.ctx,
             "gate",
-            &write.tool,
+            write.tool(),
             args,
             result.clone(),
-            write.approval,
+            write.approval().map(str::to_string),
         )?;
         Ok(result)
     }
@@ -228,7 +228,7 @@ impl World for ShopWorld {
 pub(crate) mod tests {
     use super::*;
     use crate::llm::tests::{replay_ctx, run_lines, temp_dir};
-    use gate_core::{call_write, declassify};
+    use gate_core::declassify;
     use serde_json::json;
     use std::path::Path;
 
@@ -318,7 +318,7 @@ pub(crate) mod tests {
         );
         let token = approve("t", "plan", "add_to_cart", &args);
         let approved = declassify(token, "t", "plan", "add_to_cart", args).unwrap();
-        let out = w.write(call_write("add_to_cart", approved), &[]).unwrap();
+        let out = w.write(approved, &[]).unwrap();
         assert_eq!(
             out,
             json!({"cart": [{"id": "p01", "qty": 2}]}),

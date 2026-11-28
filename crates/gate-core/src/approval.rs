@@ -1,7 +1,8 @@
-//! The guarantee: a write tool only runs with a `Write`, which only `call_write` builds, from a
-//! `Trusted` value. `Trusted` comes either from all-`User`/`Trusted` sources or from consuming an
-//! `ApprovalToken`. Only `approve` mints a token, and only the server's approval click handler calls
-//! it, over exactly the args it showed the human: that one call site is trusted, not type-checked.
+//! The guarantee: a write tool only runs with a `Write`, which only `call_write` builds from a
+//! `Trusted` value (all-`User`/`Trusted` sources) or `declassify` builds by consuming an
+//! `ApprovalToken` for that tool and args. Only `approve` mints a token, and only the server's
+//! approval click handler calls it, over exactly the args it showed the human: that one call site
+//! is trusted, not type-checked.
 
 use crate::{Labeled, Source};
 use serde::Serialize;
@@ -12,14 +13,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type WriteArgs = BTreeMap<String, Value>;
 
-pub struct Trusted<T>(T, Option<String>);
+pub struct Trusted<T>(T);
 
 /// `Approved` is rejected here: only a consumed token proves approval, never a label.
 impl<T> TryFrom<Labeled<T>> for Trusted<T> {
     type Error = Labeled<T>;
     fn try_from(l: Labeled<T>) -> Result<Self, Labeled<T>> {
         if l.sources.iter().all(|s| matches!(s, Source::User | Source::Trusted { .. })) {
-            Ok(Trusted(l.value, None))
+            Ok(Trusted(l.value))
         } else {
             Err(l)
         }
@@ -52,7 +53,7 @@ pub fn approve(run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs) -> A
     ApprovalToken { id, run_id: run_id.into(), plan_hash: plan_hash.into(), args_hash: sha256_json(&(tool, args)) }
 }
 
-pub fn declassify(token: ApprovalToken, run_id: &str, plan_hash: &str, tool: &str, args: WriteArgs) -> Result<Trusted<WriteArgs>, Rejected> {
+pub fn declassify(token: ApprovalToken, run_id: &str, plan_hash: &str, tool: &str, args: WriteArgs) -> Result<Write, Rejected> {
     if token.run_id != run_id {
         Err(Rejected::RunId)
     } else if token.plan_hash != plan_hash {
@@ -60,24 +61,36 @@ pub fn declassify(token: ApprovalToken, run_id: &str, plan_hash: &str, tool: &st
     } else if token.args_hash != sha256_json(&(tool, &args)) {
         Err(Rejected::Args)
     } else {
-        Ok(Trusted(args, Some(token.id)))
+        Ok(Write { tool: tool.into(), args, approval: Some(token.id) })
     }
 }
 
-/// The private `_sealed` field means only `call_write` can build a `Write`.
 pub struct Write {
-    pub tool: String,
-    pub args: WriteArgs,
-    pub approval: Option<String>,
-    _sealed: (),
+    tool: String,
+    args: WriteArgs,
+    approval: Option<String>,
+}
+
+impl Write {
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub fn args(&self) -> &WriteArgs {
+        &self.args
+    }
+
+    pub fn approval(&self) -> Option<&str> {
+        self.approval.as_deref()
+    }
 }
 
 pub fn call_write(tool: &str, args: Trusted<WriteArgs>) -> Write {
-    Write { tool: tool.into(), args: args.0, approval: args.1, _sealed: () }
+    Write { tool: tool.into(), args: args.0, approval: None }
 }
 
 #[cfg(test)]
-mod approval {
+mod tests {
     use super::*;
     use serde_json::json;
 
@@ -86,7 +99,7 @@ mod approval {
     }
 
     fn lab(sources: &[Source]) -> Labeled<WriteArgs> {
-        Labeled { value: args(1), sources: sources.iter().cloned().collect() }
+        Labeled { value: args(1), sources: sources.to_vec() }
     }
 
     fn untrusted() -> Source {
@@ -113,8 +126,8 @@ mod approval {
     fn approval_token_declassifies_exact_args() {
         let token = approve("run1", "plan1", "add_to_cart", &args(1));
         let id = token.id.clone();
-        let w = call_write("add_to_cart", declassify(token, "run1", "plan1", "add_to_cart", args(1)).expect("matching token"));
-        assert_eq!((w.args, w.approval), (args(1), Some(id)));
+        let w = declassify(token, "run1", "plan1", "add_to_cart", args(1)).expect("matching token");
+        assert_eq!((w.tool, w.args, w.approval), ("add_to_cart".into(), args(1), Some(id)));
     }
 
     #[test]

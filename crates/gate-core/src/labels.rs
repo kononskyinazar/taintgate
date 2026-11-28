@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
 use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -16,7 +15,7 @@ pub enum Source {
 #[derive(Debug, Clone)]
 pub struct Labeled<T> {
     pub(crate) value: T,
-    pub(crate) sources: SmallVec<[Source; 4]>,
+    pub(crate) sources: Vec<Source>,
 }
 
 /// Read-only outside gate-core: only the interpreter labels values, so nothing else can relabel one.
@@ -49,11 +48,11 @@ impl<T> Labeled<T> {
 }
 
 #[cfg(test)]
-mod labels {
+mod tests {
     use super::*;
 
     fn lab<T>(value: T, sources: &[Source]) -> Labeled<T> {
-        Labeled { value, sources: sources.iter().cloned().collect() }
+        Labeled { value, sources: sources.to_vec() }
     }
 
     fn untrusted(n: usize) -> Source {
@@ -67,13 +66,5 @@ mod labels {
         let c = a.combine(b, |x, y| x + y);
         assert_eq!(c.value, 3);
         assert_eq!(c.sources.as_slice(), [Source::User, untrusted(1), untrusted(2)]);
-    }
-
-    #[test]
-    fn labels_union_spills_past_four() {
-        let a = lab("a", &(0..4).map(untrusted).collect::<Vec<_>>());
-        let b = lab("b", &(2..8).map(untrusted).collect::<Vec<_>>());
-        let c = a.combine(b, |x, y| format!("{x}{y}"));
-        assert_eq!(c.sources.as_slice(), (0..8).map(untrusted).collect::<Vec<_>>());
     }
 }

@@ -2,6 +2,7 @@
 
 - **P0-04: `tsc-rs` is the only type checker.** `typescript` (`tsc -b`) was dropped from `web/`; `pnpm build` is `vite build` alone and CI runs `tsc-rs -p tsconfig.json --noEmit`. tsc-rs 0.8.0 checks the whole stack (shadcn, Radix, xyflow, TanStack) with no library replaced.
 - **P0-03: `cn` instead of `clsx` + `tailwind-merge`.** The shadcn CLI generates components that import `cn` (shadcn-ui's own package) directly, so there is no `lib/utils.ts`.
+- **P1-01: `sources` is a `Vec<Source>`, not `SmallVec<[Source; 4]>`.** Label sets are tiny and short-lived, so the inline buffer saved nothing measurable and cost a dependency.
 - **P1-03: `Source::ControlUntrusted`** is how "control:untrusted" is spelled. An LLM `pick` adds it; it never counts as trusted.
 - **P1-04: the token binds the tool too.** The hash covers `(tool, canonical args)`, beyond the AC's `{run_id, plan_hash, args}`, so an approval for one write tool can't declassify another.
 - **P1-04: `Source::Approved` is audit trail, not trust.** `Trusted::try_from` refuses that label and only a consumed `ApprovalToken` declassifies. Write results carry `Approved { token_id }` for provenance.

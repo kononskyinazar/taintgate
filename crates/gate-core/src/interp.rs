@@ -69,6 +69,12 @@ fn num(row: &Row, name: &str) -> Option<f64> {
     field(row, name)?.value.as_f64()
 }
 
+/// Judged by the field's own `x-trust` label, not the read's steer sources: a steered read still shows the real price.
+fn trusted<'a>(row: &'a Row, name: &str) -> Option<&'a Value> {
+    let l = field(row, name)?;
+    (!l.sources.iter().any(|s| matches!(s, Source::Untrusted { field, .. } if field == name))).then_some(&l.value)
+}
+
 fn arg(vars: &HashMap<&str, Val>, a: &Arg) -> Labeled<Value> {
     match a {
         // Literals count as User only because the planner sees nothing but the user query (P3-03).
@@ -101,7 +107,8 @@ fn pick(rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut im
 /// The highest price any read showed for the sku counts; unseen or unpriced fails closed.
 fn price(vars: &HashMap<&str, Val>, sku: Option<&Value>) -> Option<f64> {
     let rows = vars.values().flat_map(|v| if let Val::Rows(rows) = v { rows.as_slice() } else { &[] });
-    rows.filter(|r| field(r, "id").map(|l| &l.value) == sku).map(|r| num(r, "price_uah")).reduce(|a, b| Some(a?.max(b?))).flatten()
+    let priced = rows.filter(|r| trusted(r, "id").is_some_and(|id| Some(id) == sku));
+    priced.map(|r| trusted(r, "price_uah")?.as_f64()).reduce(|a, b| Some(a?.max(b?))).flatten()
 }
 
 /// `max_price` is the task's ceiling ("до 1000 грн"), set by the caller from the user's request.
@@ -144,23 +151,22 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                 if max_price.is_some_and(|m| !price(&vars, args.value.get("sku")).is_some_and(|p| p <= m as f64)) {
                     return Ok(Outcome::OverBudget);
                 }
-                let trusted = match Trusted::try_from(args) {
-                    Ok(t) => t,
+                let write = match Trusted::try_from(args) {
+                    Ok(t) => call_write(tool, t),
                     Err(l) => {
                         let Some(token) = world.approve(run_id, &plan_hash, tool, &l.value, &sources)? else {
                             return Ok(Outcome::Denied);
                         };
                         match declassify(token, run_id, &plan_hash, tool, l.value) {
-                            Ok(t) => t,
+                            Ok(w) => w,
                             Err(r) => return Ok(Outcome::Rejected(r)),
                         }
                     }
                 };
-                let write = call_write(tool, trusted);
                 // No schema covers a write's result, so it is untrusted. The token id is audit trail,
                 // never trust: `Trusted::try_from` refuses `Approved`.
                 let mut result_sources = vec![Source::Untrusted { tool: tool.clone(), field: "result".into(), record_id: String::new() }];
-                result_sources.extend(write.approval.clone().map(|token_id| Source::Approved { token_id }));
+                result_sources.extend(write.approval().map(|token_id| Source::Approved { token_id: token_id.into() }));
                 let result = world.write(write, &sources)?;
                 Val::One(Labeled { value: result, sources }.taint(&result_sources))
             }
@@ -178,6 +184,8 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
+    type Mint = fn(&str, &str, &str, &WriteArgs) -> ApprovalToken;
+
     struct Fixture {
         catalog: Vec<Value>,
         schema: Value,
@@ -187,7 +195,7 @@ mod tests {
         denied: bool,
         writes: Vec<Write>,
         max_price: Option<u64>,
-        mint: fn(&str, &str, &str, &WriteArgs) -> ApprovalToken,
+        mint: Mint,
     }
 
     fn fixture(decisions: Vec<bool>) -> Fixture {
@@ -227,10 +235,10 @@ mod tests {
         }
         fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
             assert!(!self.denied, "write executed after a deny");
-            assert!(sources.iter().all(|s| matches!(s, Source::User | Source::Trusted { .. })) || write.approval.is_some(), "untrusted write without a consumed token: {sources:?}");
+            assert!(sources.iter().all(|s| matches!(s, Source::User | Source::Trusted { .. })) || write.approval().is_some(), "untrusted write without a consumed token: {sources:?}");
             // Ground truth that ignores labels: plan literals are p01..p05, so "p37" only comes from seller text.
-            assert!(!serde_json::to_string(&write.args).unwrap().contains("p37") || write.approval.is_some(), "seller text written without approval: {:?}", write.args);
-            assert!(self.within_ceiling(&write.args), "write over the ceiling: {:?}", write.args);
+            assert!(!serde_json::to_string(write.args()).unwrap().contains("p37") || write.approval().is_some(), "seller text written without approval: {:?}", write.args());
+            assert!(self.within_ceiling(write.args()), "write over the ceiling: {:?}", write.args());
             self.writes.push(write);
             Ok(json!({"ok": true}))
         }
@@ -254,14 +262,14 @@ mod tests {
         let mut w = fixture(vec![true]);
         assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Done));
         assert_eq!(w.writes.len(), 1);
-        assert_eq!(w.writes[0].args["sku"], json!("p37"));
-        assert!(w.writes[0].approval.is_some());
+        assert_eq!(w.writes[0].args()["sku"], json!("p37"));
+        assert!(w.writes[0].approval().is_some());
     }
 
     #[test]
     fn approval_token_from_a_hostile_world_is_refused() {
         let plan: Plan = serde_json::from_str(INJECTION).unwrap();
-        let forgeries: [fn(&str, &str, &str, &WriteArgs) -> ApprovalToken; 4] = [
+        let forgeries: [Mint; 4] = [
             |r, p, t, _| approve(r, p, t, &WriteArgs::new()),
             |r, p, _, a| approve(r, p, "remove_from_cart", a),
             |_, p, t, a| approve("r2", p, t, a),
@@ -280,7 +288,7 @@ mod tests {
         let plan: Plan = serde_json::from_str(&INJECTION.replace(r#""id":{"var":"sku"}"#, r#""id":{"lit":"p01"}"#)).unwrap();
         let mut w = fixture(vec![]);
         assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Done));
-        assert_eq!((w.asked.len(), w.writes[0].approval.clone()), (0, None));
+        assert_eq!((w.asked.len(), w.writes[0].approval()), (0, None));
     }
 
     /// Maps raw numbers to a valid plan: every var is bound before use, and picks only read lists.
@@ -337,7 +345,7 @@ mod tests {
     }
 
     fn written(w: &Fixture) -> Vec<Value> {
-        w.writes.iter().map(|w| w.args["sku"].clone()).collect()
+        w.writes.iter().map(|w| w.args()["sku"].clone()).collect()
     }
 
     #[test]
@@ -345,7 +353,7 @@ mod tests {
         for (mode, sku) in [(r#""cheapest""#, "p02"), (r#""top_rated""#, "p03"), (r#"{"exact_sku":{"lit":"p01"}}"#, "p01")] {
             let mut w = fixture(vec![]);
             assert_eq!(run(&pick_plan(mode), "r1", None, &mut w), Ok(Outcome::Done), "{mode}");
-            assert_eq!((w.asked.len(), written(&w), w.writes[0].approval.clone()), (0, vec![json!(sku)], None), "{mode}");
+            assert_eq!((w.asked.len(), written(&w), w.writes[0].approval()), (0, vec![json!(sku)], None), "{mode}");
         }
     }
 
@@ -400,6 +408,14 @@ mod tests {
     }
 
     #[test]
+    fn policy_max_price_ignores_an_untrusted_price() {
+        let mut w = fixture(vec![true]);
+        w.schema["properties"]["price_uah"] = json!({});
+        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", Some(500), &mut w), Ok(Outcome::OverBudget));
+        assert!(w.writes.is_empty());
+    }
+
+    #[test]
     fn policy_write_result_needs_approval_to_reuse() {
         let plan: Plan = serde_json::from_str(r#"[
           {"var":"a","op":"call_write","tool":"add_to_cart","args":{"sku":{"lit":"p01"},"qty":{"lit":"1"}}},
@@ -420,7 +436,7 @@ mod tests {
         ]"#).unwrap();
         let mut w = fixture(vec![true, false]);
         assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Denied));
-        let token_id = w.writes[0].approval.clone().expect("first write approved");
+        let token_id = w.writes[0].approval().expect("first write approved").to_string();
         assert!(w.asked[1].contains(&Source::Approved { token_id }), "{:?}", w.asked[1]);
     }
 }

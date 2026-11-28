@@ -1,16 +1,22 @@
 error[E0616]: field `sources` of struct `Labeled` is private
- --> tests/ui/relabel_untrusted.rs:5:7
+ --> tests/ui/relabel_untrusted.rs:6:7
   |
-5 |     x.sources = [Source::User].into_iter().collect();
+6 |     x.sources = [Source::User].into_iter().collect();
   |       ^^^^^^^ private field
 
 error[E0624]: method `map` is private
- --> tests/ui/relabel_untrusted.rs:6:22
+ --> tests/ui/relabel_untrusted.rs:7:22
   |
-6 |     let _swapped = x.map(|_| seller_text);
+7 |     let _swapped = x.map(|_| seller_text);
   |                      ^^^ private method
   |
  ::: src/labels.rs
   |
   |     pub(crate) fn map<R>(self, f: impl FnOnce(T) -> R) -> Labeled<R> {
   |     ---------------------------------------------------------------- private method defined here
+
+error[E0616]: field `tool` of struct `gate_core::Write` is private
+  --> tests/ui/relabel_untrusted.rs:11:7
+   |
+11 |     w.tool = "remove_from_cart".into();
+   |       ^^^^ private field
