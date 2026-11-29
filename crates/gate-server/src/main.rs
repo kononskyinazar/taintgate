@@ -55,7 +55,7 @@ async fn main() {
             } else {
                 None
             };
-            http::serve(ctx(mode, real.is_some()), real).await
+            http::serve(ctx(mode), real).await
         }
         Some("eval") => {
             let result = match std::env::args().nth(2).as_deref() {
@@ -155,11 +155,10 @@ fn correlation_id() -> String {
     format!("run-{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Real-catalog recordings stay out of git: `cassettes-real/` is gitignored.
-fn ctx(mode: llm::Mode, real: bool) -> llm::Ctx {
+fn ctx(mode: llm::Mode) -> llm::Ctx {
     llm::Ctx {
         mode,
-        cassettes: if real { "cassettes-real" } else { "cassettes" }.into(),
+        cassettes: "cassettes".into(),
         runs: "runs".into(),
         id: correlation_id(),
         log: events::Log::default(),
@@ -184,7 +183,7 @@ fn cli_approval(approve: bool) -> adapter::Approve {
 
 async fn run(args: &[String]) -> Result<(), String> {
     let a = parse_run(args)?;
-    let ctx = ctx(a.llm, false);
+    let ctx = ctx(a.llm);
     println!("correlation_id: {}", ctx.id);
     let cart = match a.mode.as_str() {
         "gate" => {
@@ -258,13 +257,6 @@ mod tests {
         ));
         assert!(serve(&["--upstream", "real"]).is_err_and(|e| e.contains("--live")));
         assert!(serve(&["--upstream", "rea"]).is_err());
-    }
-
-    #[test]
-    fn real_upstream_runs_record_to_the_gitignored_cassette_dir() {
-        let dir = |real| ctx(llm::Mode::Live, real).cassettes;
-        assert_eq!(dir(true), std::path::Path::new("cassettes-real"));
-        assert_eq!(dir(false), std::path::Path::new("cassettes"));
     }
 
     #[test]

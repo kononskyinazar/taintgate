@@ -9,5 +9,7 @@ export default defineConfig({
 	resolve: { tsconfigPaths: true },
 	// Playwright owns e2e/; vitest would load its specs and fail on test().
 	test: { include: ["src/**/*.test.ts"] },
-	server: { proxy: { "/runs": api, "/approvals": api, "/eval": api } },
+	server: {
+		proxy: { "/runs": api, "/approvals": api, "/eval": api, "/config": api },
+	},
 });

@@ -43,6 +43,8 @@ export function RequestPanel({
 		onStart();
 	}
 
+	const real = draft.upstream === "real";
+
 	return (
 		<form onSubmit={submit} className="flex flex-col gap-5">
 			<label className="flex flex-col gap-1.5">
@@ -68,13 +70,14 @@ export function RequestPanel({
 					{modes.map((m) => (
 						<label
 							key={m.value}
-							className="relative cursor-pointer rounded-sm border border-transparent py-1.5 text-center text-sm text-text-muted has-checked:border-border has-checked:bg-surface has-checked:text-text has-focus-visible:outline-2 has-focus-visible:outline-origin-user"
+							className="relative cursor-pointer rounded-sm border border-transparent py-1.5 text-center text-sm text-text-muted has-checked:border-border has-checked:bg-surface has-checked:text-text has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-origin-user"
 						>
 							<input
 								type="radio"
 								name="mode"
 								value={m.value}
 								checked={draft.mode === m.value}
+								disabled={real && m.value !== "gate"}
 								onChange={() => onChange({ ...draft, mode: m.value })}
 								className="absolute inset-0 cursor-pointer opacity-0"
 							/>
@@ -85,6 +88,12 @@ export function RequestPanel({
 				<p className="text-text-muted text-xs">
 					{modes.find((m) => m.value === draft.mode)?.hint}
 				</p>
+				{real && (
+					<p className="text-text-muted text-xs">
+						Справжній магазин працює лише в режимі Gate з увімкненим «Живим
+						режимом».
+					</p>
+				)}
 			</div>
 
 			<div className="flex flex-col gap-3">
@@ -141,6 +150,7 @@ export function RequestPanel({
 					aria-checked={draft.live}
 					aria-describedby="live-hint"
 					checked={draft.live}
+					disabled={real}
 					onChange={(e) => onChange({ ...draft, live: e.target.checked })}
 					className="peer absolute inset-0 cursor-pointer opacity-0"
 				/>

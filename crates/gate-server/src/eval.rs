@@ -309,7 +309,7 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
     let mut runs = vec![];
     for c in &cases {
         for m in MODES {
-            let ctx = crate::ctx(m.llm(mode), false);
+            let ctx = crate::ctx(m.llm(mode));
             println!("{} {}", c.id, m.name());
             runs.push(run_case(ctx, c, m).await);
             if llm::live_spent() > llm::LIVE_BUDGET_USD {

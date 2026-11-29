@@ -8,6 +8,7 @@ import { ApprovalDialog } from "./run/ApprovalDialog";
 import { PlanGraph } from "./run/PlanGraph";
 import { Trace } from "./run/Trace";
 import { RequestPanel } from "./shell/RequestPanel";
+import { UpstreamSwitch } from "./shell/UpstreamSwitch";
 import { type NewRun, type Stream, startRun, useRun } from "./wire/api";
 
 const streamAlert: Record<Exclude<Stream, "open">, string> = {
@@ -25,6 +26,7 @@ export default function App() {
 		mode: "gate",
 		always_ask: false,
 		live: false,
+		upstream: "mock",
 	});
 	const [runId, setRunId] = useState<string>();
 	const [selected, setSelected] = useState<number>();
@@ -55,12 +57,13 @@ export default function App() {
 			onValueChange={setRoute}
 			className="min-h-dvh gap-0 lg:h-dvh"
 		>
-			<header className="flex items-center gap-6 border-b px-4 py-2.5">
+			<header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-4 py-2.5">
 				<h1 className="text-base">TaintGate</h1>
 				<TabsList>
 					<TabsTrigger value="run">Запуск</TabsTrigger>
 					<TabsTrigger value="eval">Оцінка</TabsTrigger>
 				</TabsList>
+				<UpstreamSwitch draft={draft} onChange={setDraft} />
 				<div className="ml-auto">
 					<ThemeToggle />
 				</div>
@@ -70,7 +73,10 @@ export default function App() {
 				value="run"
 				className="grid min-h-0 gap-3 p-3 lg:grid-cols-[20rem_minmax(0,1fr)_22rem]"
 			>
-				<section aria-label="Параметри запуску" className="panel p-4">
+				<section
+					aria-label="Параметри запуску"
+					className="panel overflow-auto p-4"
+				>
 					<RequestPanel
 						draft={draft}
 						onChange={setDraft}
@@ -138,10 +144,13 @@ export default function App() {
 				<EvalPage
 					onReplay={(r) => {
 						setRoute("run");
-						go({ ...r, always_ask: false, live: false });
+						go({ ...r, always_ask: false, live: false, upstream: "mock" });
 					}}
 				/>
 			</TabsContent>
+			<footer className="border-t px-4 py-2 text-text-muted text-xs">
+				Неофіційний проєкт, не пов'язаний з monobank
+			</footer>
 			<ApprovalDialog approval={run.approval} />
 		</Tabs>
 	);

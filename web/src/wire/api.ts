@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { z } from "zod";
 import type { NewRun } from "@/gen/NewRun";
 import { deriveRun, type Run } from "@/run/derive";
-import { evalResponse, event, runResponse } from "./schema";
+import { configResponse, evalResponse, event, runResponse } from "./schema";
 
 export type RunEvent = z.infer<typeof event>;
 export type { NewRun };
@@ -30,6 +30,12 @@ async function call(url: string, body?: object) {
 export const evalQuery = queryOptions({
 	queryKey: ["eval"],
 	queryFn: async () => evalResponse.parse(await (await call("/eval")).json()),
+});
+
+export const configQuery = queryOptions({
+	queryKey: ["config"],
+	queryFn: async () =>
+		configResponse.parse(await (await call("/config")).json()),
 });
 
 export const startRun = mutationOptions({

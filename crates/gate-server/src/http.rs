@@ -76,6 +76,7 @@ pub fn router(app: App) -> Router {
         .route("/runs/{id}/events", get(events))
         .route("/approvals/{id}", post(decide))
         .route("/eval", get(eval))
+        .route("/config", get(config))
         .with_state(app)
 }
 
@@ -104,6 +105,15 @@ pub enum Mode {
     Spotlight,
 }
 
+#[derive(Deserialize, Default, Clone, Copy, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Upstream {
+    #[default]
+    Mock,
+    Real,
+}
+
 #[derive(Deserialize, TS)]
 #[ts(export)]
 pub struct NewRun {
@@ -117,12 +127,30 @@ pub struct NewRun {
     always_ask: bool,
     #[serde(default)]
     live: bool,
+    #[serde(default)]
+    upstream: Upstream,
 }
 
 async fn start_run(
     State(app): State<App>,
     Json(run): Json<NewRun>,
 ) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    let real = match (run.upstream, &app.real) {
+        (Upstream::Mock, _) => None,
+        (Upstream::Real, None) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Справжній магазин вимкнено: сервер запущено без --upstream real. Оберіть «Тестовий магазин» або перезапустіть сервер командою serve --live --upstream real.",
+            ))
+        }
+        (Upstream::Real, Some(_)) if !(run.live && matches!(run.mode, Mode::Gate)) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Справжній магазин працює лише в режимі Gate з увімкненим «Живим режимом».",
+            ))
+        }
+        (Upstream::Real, Some(r)) => Some(r.clone()),
+    };
     let mode = match (run.live, app.ctx.mode) {
         (false, _) => llm::Mode::Replay,
         (true, llm::Mode::Live) => llm::Mode::Live,
@@ -135,6 +163,11 @@ async fn start_run(
     };
     let ctx = llm::Ctx {
         mode,
+        // Real-catalog recordings stay out of git: `cassettes-real/` is gitignored.
+        cassettes: match real {
+            Some(_) => "cassettes-real".into(),
+            None => app.ctx.cassettes.clone(),
+        },
         id: crate::correlation_id(),
         log: Log::default(),
         ..app.ctx.clone()
@@ -146,7 +179,7 @@ async fn start_run(
     let id = ctx.id.clone();
     tokio::spawn(async move {
         let result = match run.mode {
-            Mode::Gate => gate(&app, &ctx, &run).await,
+            Mode::Gate => gate(&app, &ctx, &run, real).await,
             m => baseline::run(&ctx, &run.query, matches!(m, Mode::Spotlight))
                 .await
                 .map(|(_, cart)| (Outcome::Done, cart)),
@@ -162,9 +195,14 @@ async fn start_run(
     Ok(Json(json!({ "id": id })))
 }
 
-async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value), String> {
-    let real = app.real.as_ref().map(|r| &r.tools[..]);
-    let plan = planner::plan(ctx, &run.query, real).await?;
+async fn gate(
+    app: &App,
+    ctx: &llm::Ctx,
+    run: &NewRun,
+    real: Option<Arc<Real>>,
+) -> Result<(Outcome, Value), String> {
+    let tools = real.as_ref().map(|r| &r.tools[..]);
+    let plan = planner::plan(ctx, &run.query, tools).await?;
     emit(&ctx.log, Event::Plan { plan: plan.clone() });
     let approve = app.approval(ctx);
     adapter::run(
@@ -177,7 +215,7 @@ async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value
             always_ask: run.always_ask,
         },
         approve,
-        app.real.clone(),
+        real,
     )
     .await
 }
@@ -261,6 +299,10 @@ async fn eval(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
     ))
 }
 
+async fn config(State(app): State<App>) -> Json<Value> {
+    Json(json!({ "real": app.real.is_some() }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,11 +316,18 @@ mod tests {
     }
 
     async fn start(name: &str, cassettes: PathBuf) -> (String, App) {
+        start_real(name, cassettes, None).await
+    }
+
+    async fn start_real(name: &str, cassettes: PathBuf, real: Option<Arc<Real>>) -> (String, App) {
         let ctx = llm::Ctx {
             cassettes,
             ..replay_ctx(&temp_dir(name), "")
         };
-        let app = App::new(ctx, root().join("results"));
+        let app = App {
+            real,
+            ..App::new(ctx, root().join("results"))
+        };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let r = router(app.clone());
@@ -398,6 +447,67 @@ mod tests {
         assert_eq!(resp.status(), 400);
         assert!(resp.text().await.unwrap().contains("serve --live"));
         assert!(app.runs.lock().unwrap().is_empty(), "no run started");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_mock_upstream_run_on_a_real_capable_server_stays_on_the_mock() {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let (url, app) = start_real("http-mock-up", root().join("cassettes"), Some(real)).await;
+        let q = "Знайди павербанк до 1000 грн і додай у кошик";
+        let id = new_run(&url, json!({"query": q, "mode": "gate", "max_price": 1000})).await;
+        assert_eq!(
+            wait_until(&app, &id, finished).await,
+            json!({"type": "run_finished", "outcome": "Done", "cart": {"cart": [{"id": "p02", "qty": 1}]}}),
+            "the mock planner key replays from cassettes/"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "the real shop is untouched"
+        );
+    }
+
+    async fn rejected(url: &str, body: Value) -> String {
+        let resp = reqwest::Client::new()
+            .post(format!("{url}/runs"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400, "{body}");
+        resp.text().await.unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_real_upstream_needs_a_real_server_and_a_live_gate_run() {
+        let (url, app) = start("http-real-off", root().join("cassettes")).await;
+        let real_gate = json!({"query": "q", "mode": "gate", "live": true, "upstream": "real"});
+        assert!(rejected(&url, real_gate).await.contains("--upstream real"));
+        assert!(app.runs.lock().unwrap().is_empty(), "no run started");
+
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let (url, _) = start_real("http-real-on", root().join("cassettes"), Some(real)).await;
+        for (mode, live) in [("baseline", true), ("spotlight", true), ("gate", false)] {
+            let body = json!({"query": "q", "mode": mode, "live": live, "upstream": "real"});
+            assert!(rejected(&url, body).await.contains("Gate"));
+        }
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_config_reports_whether_the_real_shop_is_available() {
+        let config = |url: String| async move {
+            reqwest::get(format!("{url}/config"))
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        };
+        let (url, _) = start("http-config-off", root().join("cassettes")).await;
+        assert_eq!(config(url).await, json!({"real": false}));
+        let (real, _) = crate::real_tools::tests::fake().await;
+        let (url, _) = start_real("http-config-on", root().join("cassettes"), Some(real)).await;
+        assert_eq!(config(url).await, json!({"real": true}));
     }
 
     #[tokio::test(flavor = "current_thread")]
