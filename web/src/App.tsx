@@ -166,7 +166,7 @@ export default function App() {
 			<footer className="border-t px-4 py-2 text-text-muted text-xs">
 				Неофіційний проєкт, не пов'язаний з monobank
 			</footer>
-			<ApprovalDialog approval={run.approval} />
+			<ApprovalDialog approval={run.approval} results={run.results} />
 		</Tabs>
 	);
 }

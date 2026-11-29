@@ -1,4 +1,5 @@
 import { originLabel } from "@/components/OriginPill";
+import type { Source } from "@/gen/Source";
 import { fieldOrigin, type Product, type Run, summary } from "./derive";
 
 const dot = {
@@ -17,19 +18,26 @@ function Mark({ origin }: { origin: keyof typeof dot }) {
 	);
 }
 
+export const rowMark = (
+	sources: Source[],
+	r: Product,
+	...fields: (keyof Product)[]
+) => (
+	<Mark
+		origin={
+			fields.every(
+				(f) => r[f] == null || fieldOrigin(sources, r.id, f) === "trusted",
+			)
+				? "trusted"
+				: "untrusted"
+		}
+	/>
+);
+
 export function Results({ results }: { results: NonNullable<Run["results"]> }) {
 	const { rows, sources, picked, coverage } = results;
-	const mark = (r: Product, ...fields: (keyof Product)[]) => (
-		<Mark
-			origin={
-				fields.every(
-					(f) => r[f] == null || fieldOrigin(sources, r.id, f) === "trusted",
-				)
-					? "trusted"
-					: "untrusted"
-			}
-		/>
-	);
+	const mark = (r: Product, ...fields: (keyof Product)[]) =>
+		rowMark(sources, r, ...fields);
 	const line = "flex items-center gap-1.5";
 	return (
 		<section aria-label="Знайдені товари" className="grid gap-3">

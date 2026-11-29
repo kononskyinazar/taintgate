@@ -97,6 +97,7 @@ export type Approval = {
 	item?: Product;
 	fields: Field[];
 	chain: Link[];
+	quote: string | null;
 };
 
 const many = new Intl.PluralRules("uk");
@@ -123,6 +124,32 @@ export const fieldOrigin = (sources: Source[], id: string, field: string) =>
 	)
 		? "trusted"
 		: "untrusted";
+
+const seller = (sources: Source[]) =>
+	sources.flatMap((s) =>
+		typeof s === "object" && "Untrusted" in s ? [s.Untrusted] : [],
+	);
+
+/** The seller text that steered a write: its own untrusted refs, or the picked record's when an LLM chose it. */
+export function sellerQuote(
+	write: Source[],
+	read: Source[],
+	rows: Product[],
+	sku: string,
+) {
+	const direct = seller(write);
+	const refs = direct.length
+		? direct
+		: write.includes("ControlUntrusted")
+			? seller(read).filter((u) => u.record_id === sku)
+			: [];
+	for (const field of ["description", "title"] as const)
+		for (const u of refs) {
+			const text = rows.find((r) => r.id === u.record_id)?.[field];
+			if (u.field === field && text) return summary(text, 120);
+		}
+	return null;
+}
 
 const results = { one: "результату", other: "результатів" };
 export function pickCoverage(
@@ -176,7 +203,7 @@ export function deriveRun(events: RunEvent[]) {
 	const status: NodeStatus[] = [];
 	const values: Labeled[] = [];
 	const telemetry: Telemetry[] = [];
-	let asked: Omit<Approval, "item" | "fields" | "chain"> | undefined;
+	let asked: Omit<Approval, "item" | "fields" | "chain" | "quote"> | undefined;
 	let blocked: { reason: BlockReason; step?: number } | undefined;
 	let cart: z.infer<typeof cartBody>["cart"] | undefined;
 	let failure: string | undefined;
@@ -281,7 +308,9 @@ export function deriveRun(events: RunEvent[]) {
 		}),
 	);
 
-	function chain(a: Omit<Approval, "item" | "fields" | "chain">): Link[] {
+	function chain(
+		a: Omit<Approval, "item" | "fields" | "chain" | "quote">,
+	): Link[] {
 		const ancestors = new Set<number>();
 		const walk = (to: number) => {
 			for (const e of edges)
@@ -372,6 +401,12 @@ export function deriveRun(events: RunEvent[]) {
 		item: products.find((p) => p.id === asked?.args.sku),
 		fields: nodes[asked.step]?.fields ?? [],
 		chain: chain(asked),
+		quote: sellerQuote(
+			asked.sources,
+			results?.sources ?? [],
+			products,
+			asked.args.sku,
+		),
 	};
 	return {
 		plan,

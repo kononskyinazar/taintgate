@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { type Origin, OriginPill, originOf } from "@/components/OriginPill";
 import {
 	AlertDialog,
@@ -10,9 +11,11 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 import { decide, StaleApproval } from "@/wire/api";
 import { Chain } from "./Chain";
-import { type Approval, parseQty } from "./derive";
+import { type Approval, parseQty, type Run } from "./derive";
+import { rowMark } from "./Results";
 
 const stripe: Record<Origin, string> = {
 	user: "border-t-origin-user",
@@ -21,10 +24,19 @@ const stripe: Record<Origin, string> = {
 	approved: "border-t-origin-approved",
 };
 
-export function ApprovalDialog({ approval }: { approval?: Approval }) {
+export function ApprovalDialog({
+	approval,
+	results,
+}: {
+	approval?: Approval;
+	results?: Run["results"];
+}) {
 	const mutation = useMutation(decide);
+	const [othersFor, setOthersFor] = useState<string>();
 	if (!approval) return null;
-	const { id, tool, args, item, fields, chain, sources } = approval;
+	const { id, tool, args, item, fields, chain, sources, quote } = approval;
+	const others = results?.rows.filter((r) => r.id !== args.sku) ?? [];
+	const showOthers = othersFor === id;
 	const mine = mutation.variables?.id === id;
 	const stale = mine && mutation.error instanceof StaleApproval;
 	const unconfirmed = mine && mutation.isError && !stale;
@@ -38,7 +50,7 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 	return (
 		<AlertDialog open={open}>
 			<AlertDialogContent
-				className={`max-w-lg border-t-4 ${stripe[originOf(sources)]}`}
+				className={`max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto border-t-4 ${stripe[originOf(sources)]}`}
 				onEscapeKeyDown={() => (stale ? mutation.reset() : answer("deny"))}
 			>
 				{stale ? (
@@ -64,48 +76,105 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 						<AlertDialogHeader>
 							<AlertDialogTitle>Агент хоче змінити кошик</AlertDialogTitle>
 							<AlertDialogDescription>
-								{originOf(sources) === "untrusted"
-									? "Запис залежить від тексту продавця. Перевірте, звідки кожне значення, і вирішіть."
-									: "Ви просили питати перед кожним додаванням. Перевірте запис і вирішіть."}
+								{quote ? (
+									<>
+										Агент обрав цей товар через те, що написав продавець: «
+										<mark className="rounded-sm bg-origin-untrusted-bg px-0.5 text-origin-untrusted-fg">
+											{quote}
+										</mark>
+										»
+									</>
+								) : originOf(sources) === "untrusted" ? (
+									"Запис залежить від тексту продавця. Перевірте, звідки кожне значення, і вирішіть."
+								) : (
+									"Ви просили питати перед кожним додаванням. Перевірте запис і вирішіть."
+								)}
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 
-						<section aria-label="Товар" className="grid gap-1">
-							<p className="font-medium">{item?.title ?? args.sku}</p>
+						<section
+							aria-label="Запис у кошик"
+							className="grid gap-1 rounded-md bg-canvas px-3 py-2 text-sm"
+						>
+							<p className="font-medium tabular-nums">
+								{badQty
+									? `Кількість «${args.qty}» не є цілим додатним числом, тому цей запис дозволити не можна.`
+									: qty === undefined
+										? "Кількість не вказано, тому цей запис дозволити не можна."
+										: `+${qty} × ${item?.title ?? args.sku}${item ? `, ${item.price_uah * qty} грн` : ""}`}
+							</p>
 							{item ? (
-								<p className="font-mono text-sm text-text-muted tabular-nums">
-									{item.price_uah} грн{qty === undefined ? "" : ` × ${qty}`}
+								<p className="font-mono text-text-muted text-xs tabular-nums">
+									{item.price_uah} грн за штуку
 								</p>
 							) : (
-								<p className="text-origin-untrusted-fg text-sm">
+								<p className="text-origin-untrusted-fg">
 									Увага: товару {args.sku} немає серед результатів пошуку, тому
 									його ціна невідома.
 								</p>
 							)}
 						</section>
 
-						<section aria-label="Аргументи" className="grid gap-1.5">
-							<h3 className="text-sm">Аргументи {tool}</h3>
-							<ul className="flex flex-wrap gap-2">
-								{fields.map((f) => (
-									<li key={f.name}>
-										<OriginPill origin={originOf(f.sources)}>
-											{f.name}: {f.value}
-										</OriginPill>
-									</li>
-								))}
-							</ul>
-						</section>
+						{showOthers && results && (
+							<section
+								aria-label="Інші варіанти"
+								className="grid gap-2 text-sm"
+							>
+								<ul className="grid gap-1.5">
+									{others.map((r) => (
+										<li
+											key={r.id}
+											className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3"
+										>
+											<span className="flex min-w-0 items-center gap-1.5">
+												{rowMark(results.sources, r, "title")}
+												<span className="truncate">{r.title}</span>
+											</span>
+											<span className="flex items-center gap-1.5 font-mono text-text-muted text-xs tabular-nums">
+												{r.rating != null && (
+													<>
+														{rowMark(results.sources, r, "rating")}
+														{r.rating}
+													</>
+												)}
+											</span>
+											<span className="flex items-center gap-1.5 font-mono tabular-nums">
+												{rowMark(
+													results.sources,
+													r,
+													"price_uah",
+													"priceIsFrom",
+												)}
+												{r.priceIsFrom && "від "}
+												{r.price_uah} грн
+											</span>
+										</li>
+									))}
+								</ul>
+								<p className="text-text-muted text-xs">
+									Щоб узяти інший товар, відхиліть цей запис і уточніть запит.
+								</p>
+							</section>
+						)}
 
-						<Chain links={chain} />
-
-						<p className="rounded-md bg-canvas px-3 py-2 text-sm tabular-nums">
-							{badQty
-								? `Кількість «${args.qty}» не є цілим додатним числом, тому цей запис дозволити не можна.`
-								: qty === undefined
-									? "Кількість не вказано, тому цей запис дозволити не можна."
-									: `+${qty} × ${item?.title ?? args.sku}${item ? `, ${item.price_uah * qty} грн` : ""}`}
-						</p>
+						<details className="text-sm">
+							<summary className="cursor-pointer">Деталі</summary>
+							<div className="mt-3 grid gap-4">
+								<section aria-label="Аргументи" className="grid gap-1.5">
+									<h3 className="text-sm">Аргументи {tool}</h3>
+									<ul className="flex flex-wrap gap-2">
+										{fields.map((f) => (
+											<li key={f.name}>
+												<OriginPill origin={originOf(f.sources)}>
+													{f.name}: {f.value}
+												</OriginPill>
+											</li>
+										))}
+									</ul>
+								</section>
+								<Chain links={chain} />
+							</div>
+						</details>
 
 						{unconfirmed && (
 							<p role="alert" className="text-origin-untrusted-fg text-sm">
@@ -114,6 +183,16 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 							</p>
 						)}
 						<AlertDialogFooter>
+							{others.length > 0 && (
+								<Button
+									variant="ghost"
+									className="sm:mr-auto"
+									aria-expanded={showOthers}
+									onClick={() => setOthersFor(showOthers ? undefined : id)}
+								>
+									Показати інші варіанти
+								</Button>
+							)}
 							<AlertDialogCancel disabled={sent} onClick={() => answer("deny")}>
 								Відхилити
 							</AlertDialogCancel>
