@@ -1,11 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { Skeleton } from "./components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { EvalPage } from "./eval/EvalPage";
 import { ApprovalDialog } from "./run/ApprovalDialog";
+import { type Protection, protections } from "./run/derive";
 import { PlanGraph } from "./run/PlanGraph";
+import { Protections } from "./run/Protections";
 import { Results } from "./run/Results";
 import { RunSummary } from "./run/RunSummary";
 import { Trace } from "./run/Trace";
@@ -33,14 +35,30 @@ export default function App() {
 	const [runId, setRunId] = useState<string>();
 	const [selected, setSelected] = useState<number>();
 	const [details, setDetails] = useState(false);
+	const [session, setSession] = useState<
+		Record<string, { query: string; items: Protection[] }>
+	>({});
 	const start = useMutation({
 		...startRun,
-		onSuccess: (id) => {
-			setSelected(undefined);
-			setRunId(id);
+		onSuccess: (id, d) => {
+			setSession((s) => ({ ...s, [id]: { query: d.query, items: [] } }));
+			show(id);
 		},
 	});
 	const { run, stream } = useRun(runId);
+	// Keyed on `run` alone: right after runId changes, `run` still holds the previous run until useRun resets it.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runId is read, not watched, on purpose
+	useEffect(() => {
+		if (runId)
+			setSession((s) => ({
+				...s,
+				[runId]: { ...s[runId], items: protections(run) },
+			}));
+	}, [run]);
+	const guarded = Object.entries(session)
+		.filter(([, r]) => r.items.length)
+		.reverse();
+	const count = guarded.reduce((n, [, r]) => n + r.items.length, 0);
 	const shown = runId && !start.isPending;
 	const alert = !shown
 		? undefined
@@ -48,6 +66,11 @@ export default function App() {
 			? streamAlert[stream]
 			: run.failure &&
 				`Запуск зупинився з помилкою: ${run.failure}. Змініть запит або натисніть «Запустити» ще раз.`;
+
+	function show(id: string) {
+		setSelected(undefined);
+		setRunId(id);
+	}
 
 	function go(d: NewRun) {
 		setDraft(d);
@@ -65,6 +88,7 @@ export default function App() {
 				<TabsList>
 					<TabsTrigger value="run">Запуск</TabsTrigger>
 					<TabsTrigger value="eval">Оцінка</TabsTrigger>
+					<TabsTrigger value="protected">Захищено ({count})</TabsTrigger>
 				</TabsList>
 				<UpstreamSwitch draft={draft} onChange={setDraft} />
 				<div className="ml-auto">
@@ -162,6 +186,35 @@ export default function App() {
 						go({ ...r, always_ask: false, live: false, upstream: "mock" });
 					}}
 				/>
+			</TabsContent>
+			<TabsContent value="protected" className="min-h-0 overflow-auto p-3">
+				<section
+					aria-label="Захищено за сесію"
+					className="panel grid max-w-3xl gap-6 p-4 text-sm"
+				>
+					{guarded.length ? (
+						guarded.map(([id, r]) => (
+							<section key={id} aria-label={r.query} className="grid gap-2">
+								<button
+									type="button"
+									className="justify-self-start text-left underline underline-offset-4"
+									onClick={() => {
+										show(id);
+										setRoute("run");
+									}}
+								>
+									Запуск «{r.query}»
+								</button>
+								<Protections items={r.items} />
+							</section>
+						))
+					) : (
+						<p className="text-text-muted">
+							Ще нічого не заблоковано й не надіслано на схвалення. Тут
+							з'являться такі записи з усіх запусків цієї сесії.
+						</p>
+					)}
+				</section>
 			</TabsContent>
 			<footer className="border-t px-4 py-2 text-text-muted text-xs">
 				Неофіційний проєкт, не пов'язаний з monobank

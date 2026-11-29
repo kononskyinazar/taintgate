@@ -426,3 +426,65 @@ export function deriveRun(events: RunEvent[]) {
 }
 
 export type Run = ReturnType<typeof deriveRun>;
+
+export type Protection = {
+	kind: "Надіслано на схвалення" | "Заблоковано";
+	product?: string;
+	reason: string;
+	quote: string | null;
+	outcome: string;
+};
+
+const stopCopy: Record<BlockReason, string> = {
+	denied: "Відхилено",
+	timeout: "Не виконано: ніхто не відповів за 10 хвилин",
+	RunId: "Заблоковано: схвалення видано для іншого запуску",
+	PlanHash: "Заблоковано: план змінився після схвалення",
+	Args: "Заблоковано: аргументи змінилися після схвалення",
+	OverBudget: "Ціна перевищує ліміт запиту.",
+	OverQty: "Кількість перевищує ваш ліміт на один товар.",
+};
+
+/** What the gate sent to a human or stopped in this run. The gate checks budget and qty before asking, so those never follow an approval. */
+export function protections({
+	approval: a,
+	blocked,
+	nodes,
+	results,
+	state,
+}: Run): Protection[] {
+	if (a)
+		return [
+			{
+				kind: "Надіслано на схвалення",
+				product: a.item?.title ?? a.args.sku,
+				reason: a.quote
+					? "Агент обрав товар через те, що написав продавець:"
+					: originOf(a.sources) === "untrusted"
+						? "Запис залежить від тексту продавця."
+						: "Ви просили питати перед кожним додаванням.",
+				quote: a.quote,
+				outcome: blocked
+					? stopCopy[blocked.reason]
+					: nodes[a.step]?.status === "done"
+						? "Схвалено"
+						: state === "failed"
+							? "Не виконано"
+							: "Чекає рішення",
+			},
+		];
+	if (!blocked) return [];
+	const sku =
+		blocked.step === undefined
+			? undefined
+			: nodes[blocked.step]?.fields.find((f) => f.name === "sku")?.value;
+	return [
+		{
+			kind: "Заблоковано",
+			product: results?.rows.find((r) => r.id === sku)?.title ?? sku,
+			reason: stopCopy[blocked.reason],
+			quote: null,
+			outcome: "Заблоковано",
+		},
+	];
+}

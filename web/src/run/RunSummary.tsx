@@ -1,6 +1,12 @@
 import { Cart } from "./Cart";
 import { Chain } from "./Chain";
-import type { BlockReason, Run, Telemetry } from "./derive";
+import {
+	type BlockReason,
+	protections,
+	type Run,
+	type Telemetry,
+} from "./derive";
+import { Protections } from "./Protections";
 
 const blockedCopy: Record<BlockReason, string> = {
 	denied: "Запис відхилено людиною.",
@@ -15,6 +21,7 @@ const blockedCopy: Record<BlockReason, string> = {
 
 export function RunSummary({ run, real }: { run: Run; real: boolean }) {
 	const { blocked, approval, cart, telemetry } = run;
+	const guarded = protections(run);
 	const asked =
 		blocked && approval?.step === blocked.step ? approval : undefined;
 	return (
@@ -34,6 +41,17 @@ export function RunSummary({ run, real }: { run: Run; real: boolean }) {
 					)}
 					{asked && <Chain links={asked.chain} />}
 					<Cart real={real} mock={cart} />
+				</section>
+			)}
+
+			{(guarded.length > 0 || run.state !== "live") && (
+				<section aria-label="Захищено" className="grid gap-1.5">
+					<h3 className="text-sm">Захищено</h3>
+					{guarded.length ? (
+						<Protections items={guarded} />
+					) : (
+						<p className="text-text-muted">Цей запуск нічого не блокував.</p>
+					)}
 				</section>
 			)}
 
