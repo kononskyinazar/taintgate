@@ -1,9 +1,19 @@
-import { mutationOptions, queryOptions } from "@tanstack/react-query";
+import {
+	mutationOptions,
+	queryOptions,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import type { NewRun } from "@/gen/NewRun";
 import { deriveRun, type Run } from "@/run/derive";
-import { configResponse, evalResponse, event, runResponse } from "./schema";
+import {
+	cartResponse,
+	configResponse,
+	evalResponse,
+	event,
+	runResponse,
+} from "./schema";
 
 export type RunEvent = z.infer<typeof event>;
 export type { NewRun };
@@ -38,6 +48,11 @@ export const configQuery = queryOptions({
 		configResponse.parse(await (await call("/config")).json()),
 });
 
+export const cartQuery = queryOptions({
+	queryKey: ["cart"],
+	queryFn: async () => cartResponse.parse(await (await call("/cart")).json()),
+});
+
 export const startRun = mutationOptions({
 	mutationFn: async (run: NewRun) =>
 		runResponse.parse(await (await call("/runs", run)).json()).id,
@@ -54,6 +69,7 @@ export type Stream = "open" | "lost" | "closed" | "protocol";
 export function useRun(id: string | undefined) {
 	const [run, setRun] = useState<Run>(() => deriveRun([]));
 	const [stream, setStream] = useState<Stream>("open");
+	const client = useQueryClient();
 	useEffect(() => {
 		setRun(deriveRun([]));
 		setStream("open");
@@ -73,6 +89,8 @@ export function useRun(id: string | undefined) {
 				const e = event.parse(JSON.parse(m.data));
 				events.push(e);
 				setRun(deriveRun(events));
+				if (e.type === "write_committed" || e.type === "run_finished")
+					client.invalidateQueries({ queryKey: cartQuery.queryKey });
 				// The server closes the stream when the run ends; left open, EventSource reconnects forever.
 				if (e.type === "run_finished" || e.type === "run_failed")
 					source.close();
@@ -81,6 +99,6 @@ export function useRun(id: string | undefined) {
 			}
 		};
 		return () => source.close();
-	}, [id]);
+	}, [id, client]);
 	return { run, stream };
 }

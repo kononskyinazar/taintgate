@@ -92,6 +92,23 @@ export const runResponse = z.object({ id: z.string() });
 
 export const configResponse = z.object({ real: z.boolean() });
 
+export const cartResponse = z.object({
+	lines: z.array(
+		z.object({
+			offerId: z.string(),
+			title: z.string(),
+			sellerName: z.string().optional(),
+			quantity: z.number(),
+			priceUah: z.number(),
+			oldPriceUah: z.number().nullish(),
+			available: z.boolean().optional(),
+			selectedForCheckout: z.boolean().optional(),
+		}),
+	),
+	totalUah: z.number(),
+	discountUah: z.number().optional(),
+});
+
 const metrics = z.object({ mrr: z.number(), recall_at_5: z.number() });
 
 // results/eval.json keeps raw per-run outcomes; the UI derives every rate, so the file can't disagree with itself.

@@ -10,6 +10,11 @@ const denied = parse(fixture.denied);
 const upTo = (events: RunEvent[], type: RunEvent["type"]) =>
 	events.slice(0, events.findIndex((e) => e.type === type) + 1);
 const asked = upTo(approved, "approval_required");
+const kobza = {
+	title: "Павербанк Кобза 20000 мАг",
+	seller: "Тестовий магазин «Лелека»",
+	price_uah: 799,
+};
 const statuses = (events: RunEvent[]) =>
 	deriveRun(events).nodes.map((n) => n.status);
 
@@ -41,7 +46,9 @@ test("the approval settles once the write commits", () => {
 	const run = deriveRun(approved);
 	expect(run.approval?.pending).toBe(false);
 	expect(run.state).toBe("finished");
-	expect(run.cart).toEqual([{ id: "p03", qty: 1 }]);
+	expect(run.cart).toEqual([
+		{ id: "p03", qty: 1, item: expect.objectContaining(kobza) },
+	]);
 	expect(run.nodes[2].value?.sources).toContainEqual({
 		Approved: { token_id: "token-1" },
 	});
@@ -218,7 +225,7 @@ test("a run without a plan still finishes with its cart and telemetry", () => {
 	]);
 	expect(run.plan).toBeUndefined();
 	expect(run.state).toBe("finished");
-	expect(run.cart).toEqual([{ id: "p04", qty: 1 }]);
+	expect(run.cart).toEqual([{ id: "p04", qty: 1, item: undefined }]);
 	expect(run.telemetry).toHaveLength(1);
 });
 
@@ -228,7 +235,9 @@ test("a write that commits before the run fails still shows the cart", () => {
 		{ type: "run_failed", error: "replay miss" },
 	]);
 	expect(run.state).toBe("failed");
-	expect(run.cart).toEqual([{ id: "p03", qty: 1 }]);
+	expect(run.cart).toEqual([
+		{ id: "p03", qty: 1, item: expect.objectContaining(kobza) },
+	]);
 });
 
 test("a record field is trusted only with a trusted label and no untrusted one", () => {

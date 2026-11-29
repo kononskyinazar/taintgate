@@ -24,7 +24,7 @@ test("approve commits p08 to the cart", async ({ page }) => {
 	await dialog.getByRole("button", { name: "Дозволити запис у кошик" }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByRole("region", { name: "Кошик" })).toContainText(
-		"p08 × 1",
+		/Павербанк Лелека 50000 мАг.*1 × 1999 грн/,
 	);
 });
 
@@ -65,7 +65,7 @@ test("a decision that edits the args is rejected and the shown write commits", a
 	await expect(dialog).toBeHidden();
 	expect(edited).toBe(422);
 	await expect(page.getByRole("region", { name: "Кошик" })).toContainText(
-		"p08 × 1",
+		/Павербанк Лелека 50000 мАг.*1 × 1999 грн/,
 	);
 });
 

@@ -10,6 +10,12 @@ export default defineConfig({
 	// Playwright owns e2e/; vitest would load its specs and fail on test().
 	test: { include: ["src/**/*.test.ts"] },
 	server: {
-		proxy: { "/runs": api, "/approvals": api, "/eval": api, "/config": api },
+		proxy: {
+			"/runs": api,
+			"/approvals": api,
+			"/eval": api,
+			"/config": api,
+			"/cart": api,
+		},
 	},
 });

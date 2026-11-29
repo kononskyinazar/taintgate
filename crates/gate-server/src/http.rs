@@ -77,6 +77,7 @@ pub fn router(app: App) -> Router {
         .route("/approvals/{id}", post(decide))
         .route("/eval", get(eval))
         .route("/config", get(config))
+        .route("/cart", get(cart))
         .with_state(app)
 }
 
@@ -303,6 +304,23 @@ async fn config(State(app): State<App>) -> Json<Value> {
     Json(json!({ "real": app.real.is_some() }))
 }
 
+/// Lines carry seller text; it goes only to the human's own screen, never to an LLM.
+async fn cart(State(app): State<App>) -> Result<Json<Value>, (StatusCode, String)> {
+    let real = app.real.ok_or((
+        StatusCode::NOT_FOUND,
+        "Справжній магазин вимкнено: сервер запущено без --upstream real.".into(),
+    ))?;
+    real.call("market__get_cart", json!({}))
+        .await
+        .map(Json)
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Не вдалося прочитати кошик: {e}"),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,6 +526,28 @@ mod tests {
         let (real, _) = crate::real_tools::tests::fake().await;
         let (url, _) = start_real("http-config-on", root().join("cassettes"), Some(real)).await;
         assert_eq!(config(url).await, json!({"real": true}));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_cart_reads_the_real_cart_or_says_the_real_shop_is_off() {
+        let (url, _) = start("http-cart-off", root().join("cassettes")).await;
+        let resp = reqwest::get(format!("{url}/cart")).await.unwrap();
+        assert_eq!(resp.status(), 404);
+        assert!(resp.text().await.unwrap().contains("--upstream real"));
+
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let (url, _) = start_real("http-cart-on", root().join("cassettes"), Some(real)).await;
+        let cart: Value = reqwest::get(format!("{url}/cart"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cart, crate::real_tools::tests::sample("empty_cart"));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [("market__get_cart".to_string(), json!({}))]
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { OriginPill, originOf } from "@/components/OriginPill";
+import { Cart } from "./Cart";
 import { Chain } from "./Chain";
 import {
 	type BlockReason,
@@ -25,9 +26,11 @@ const blockedCopy: Record<BlockReason, string> = {
 export function Trace({
 	run,
 	selected,
+	real,
 }: {
 	run: Run;
 	selected: number | undefined;
+	real: boolean;
 }) {
 	const [lit, setLit] = useState<string>();
 	const { nodes, blocked, approval, cart, telemetry } = run;
@@ -156,7 +159,7 @@ export function Trace({
 				</section>
 			)}
 
-			{(blocked || cart) && (
+			{(blocked || cart || real) && (
 				<section aria-label="Кошик" className="grid gap-1.5">
 					<h3 className="text-sm">Кошик</h3>
 					{blocked && (
@@ -165,18 +168,7 @@ export function Trace({
 						</p>
 					)}
 					{asked && <Chain links={asked.chain} />}
-					{cart &&
-						(cart.length ? (
-							<ul className="font-mono tabular-nums">
-								{cart.map((c) => (
-									<li key={c.id}>
-										{c.id} × {c.qty}
-									</li>
-								))}
-							</ul>
-						) : (
-							<p>Кошик порожній.</p>
-						))}
+					<Cart real={real} mock={cart} />
 				</section>
 			)}
 

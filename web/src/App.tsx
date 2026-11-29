@@ -136,7 +136,11 @@ export default function App() {
 					aria-label="Трасування"
 					className="panel min-h-48 overflow-auto p-4"
 				>
-					<Trace run={run} selected={selected} />
+					<Trace
+						run={run}
+						selected={selected}
+						real={draft.upstream === "real"}
+					/>
 				</section>
 			</TabsContent>
 

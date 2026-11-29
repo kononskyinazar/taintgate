@@ -49,7 +49,7 @@ const states: Record<string, (page: Page) => Promise<unknown>> = {
 			.getByRole("button", { name: "Дозволити запис у кошик" })
 			.click();
 		await expect(page.getByRole("region", { name: "Кошик" })).toContainText(
-			"p08 × 1",
+			/Павербанк Лелека 50000 мАг.*1 × 1999 грн/,
 		);
 	},
 	denied: async (page) => {

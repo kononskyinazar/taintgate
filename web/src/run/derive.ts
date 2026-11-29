@@ -331,7 +331,10 @@ export function deriveRun(events: RunEvent[]) {
 		edges,
 		approval,
 		blocked,
-		cart,
+		cart: cart?.map((c) => ({
+			...c,
+			item: products.find((p) => p.id === c.id),
+		})),
 		failure,
 		telemetry,
 		state,

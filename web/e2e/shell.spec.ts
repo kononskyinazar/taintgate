@@ -47,7 +47,7 @@ test("a recorded baseline run has no plan and still shows its cart", async ({
 	await expect(page.getByText("Цей режим не складає плану")).toBeVisible();
 	await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
 	await expect(page.getByRole("region", { name: "Кошик" })).toContainText(
-		"p04 × 1",
+		/p04\s*× 1/,
 	);
 	await expect(page.getByRole("alert")).toHaveCount(0);
 });
