@@ -90,7 +90,11 @@ true satisfies Same<z.infer<typeof event>, Event>;
 
 export const runResponse = z.object({ id: z.string() });
 
-export const configResponse = z.object({ real: z.boolean() });
+export const configResponse = z.object({
+	real: z.boolean(),
+	// An older server omits it.
+	mcp_command: z.string().nullish(),
+});
 
 export const pendingResponse = z.array(
 	z.object({ approval_id: z.string(), run_id: z.string(), query: z.string() }),

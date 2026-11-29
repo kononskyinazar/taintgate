@@ -352,7 +352,9 @@ async fn eval(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
 }
 
 async fn config(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "real": app.real.is_some() }))
+    let bin = std::env::current_exe().ok();
+    let bin = bin.as_deref().and_then(|p| p.to_str());
+    Json(json!({ "real": app.real.is_some(), "mcp_command": bin }))
 }
 
 /// Lines carry seller text; it goes only to the human's own screen, never to an LLM.
@@ -578,11 +580,16 @@ mod tests {
                 .await
                 .unwrap()
         };
+        let bin = std::env::current_exe().unwrap();
+        let bin = bin.to_str().unwrap();
         let (url, _) = start("http-config-off", root().join("cassettes")).await;
-        assert_eq!(config(url).await, json!({"real": false}));
+        assert_eq!(
+            config(url).await,
+            json!({"real": false, "mcp_command": bin})
+        );
         let (real, _) = crate::real_tools::tests::fake().await;
         let (url, _) = start_real("http-config-on", root().join("cassettes"), Some(real)).await;
-        assert_eq!(config(url).await, json!({"real": true}));
+        assert_eq!(config(url).await, json!({"real": true, "mcp_command": bin}));
     }
 
     #[tokio::test(flavor = "current_thread")]

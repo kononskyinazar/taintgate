@@ -12,6 +12,7 @@ import { Protections } from "./run/Protections";
 import { Results } from "./run/Results";
 import { RunSummary } from "./run/RunSummary";
 import { Trace } from "./run/Trace";
+import { ConnectPage } from "./shell/ConnectPage";
 import { RequestPanel } from "./shell/RequestPanel";
 import { UpstreamSwitch } from "./shell/UpstreamSwitch";
 import {
@@ -96,10 +97,11 @@ export default function App() {
 		>
 			<header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-4 py-2.5">
 				<h1 className="text-base">TaintGate</h1>
-				<TabsList className="max-sm:order-last">
+				<TabsList className="max-sm:order-last max-sm:h-auto max-sm:flex-wrap max-sm:*:h-8">
 					<TabsTrigger value="run">Запуск</TabsTrigger>
 					<TabsTrigger value="eval">Оцінка</TabsTrigger>
 					<TabsTrigger value="protected">Захищено ({count})</TabsTrigger>
+					<TabsTrigger value="connect">Підключити до Claude</TabsTrigger>
 				</TabsList>
 				<div className="ml-auto flex items-center gap-2">
 					<UpstreamSwitch draft={draft} onChange={setDraft} />
@@ -269,6 +271,9 @@ export default function App() {
 						</p>
 					)}
 				</section>
+			</TabsContent>
+			<TabsContent value="connect" className="min-h-0 overflow-auto p-3">
+				<ConnectPage />
 			</TabsContent>
 			<footer className="border-t px-4 py-2 text-text-muted text-xs">
 				Неофіційний проєкт, не пов'язаний з monobank

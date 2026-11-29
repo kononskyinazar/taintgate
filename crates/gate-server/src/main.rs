@@ -47,6 +47,12 @@ async fn main() {
         }
         Some("mcp") => {
             use rmcp::ServiceExt;
+            // Claude launches us from any directory; .env, cassettes/ and results/ are repo-relative.
+            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+            if let Err(e) = std::env::set_current_dir(root) {
+                eprintln!("cannot enter the repo at {root}: {e}");
+                std::process::exit(1);
+            }
             let (mode, real) = upstream().await;
             let app = http::App::new(ctx(mode), "results".into(), real);
             // stdout is the MCP transport, so every diagnostic goes to stderr.
