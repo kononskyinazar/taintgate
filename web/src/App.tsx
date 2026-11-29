@@ -1,6 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { Button } from "./components/ui/button";
 import { Skeleton } from "./components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { EvalPage } from "./eval/EvalPage";
@@ -13,7 +14,13 @@ import { RunSummary } from "./run/RunSummary";
 import { Trace } from "./run/Trace";
 import { RequestPanel } from "./shell/RequestPanel";
 import { UpstreamSwitch } from "./shell/UpstreamSwitch";
-import { type NewRun, type Stream, startRun, useRun } from "./wire/api";
+import {
+	type NewRun,
+	pendingQuery,
+	type Stream,
+	startRun,
+	useRun,
+} from "./wire/api";
 
 const streamAlert: Record<Exclude<Stream, "open">, string> = {
 	lost: "Зв'язок із сервером перервався. Браузер підключається знову сам; якщо план не оновиться, перевірте gate-server і натисніть «Запустити» ще раз.",
@@ -49,6 +56,7 @@ export default function App() {
 		},
 	});
 	const { run, stream } = useRun(runId);
+	const waiting = useQuery(pendingQuery).data?.find((p) => p.run_id !== runId);
 	// Keyed on `run` alone: right after runId changes, `run` still holds the previous run until useRun resets it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runId is read, not watched, on purpose
 	useEffect(() => {
@@ -103,6 +111,25 @@ export default function App() {
 				value="run"
 				className="grid min-h-0 gap-3 p-3 lg:grid-cols-[20rem_minmax(0,1fr)_22rem]"
 			>
+				{waiting && (
+					<section
+						aria-label="Claude чекає вашого рішення"
+						className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-origin-approved-bg px-3 py-2 text-origin-approved-fg text-sm lg:col-span-3"
+					>
+						<p>Claude чекає вашого рішення: «{waiting.query}»</p>
+						<Button
+							onClick={() => {
+								setSession((s) => ({
+									...s,
+									[waiting.run_id]: { query: waiting.query, items: [] },
+								}));
+								show(waiting.run_id);
+							}}
+						>
+							Відкрити
+						</Button>
+					</section>
+				)}
 				<section
 					aria-label="Параметри запуску"
 					className="panel overflow-auto p-4"

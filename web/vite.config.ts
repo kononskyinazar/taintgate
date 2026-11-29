@@ -17,6 +17,7 @@ export default defineConfig({
 			"/config": api,
 			"/cart": api,
 			"/checkout": api,
+			"/pending": api,
 		},
 	},
 });

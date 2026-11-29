@@ -92,6 +92,10 @@ export const runResponse = z.object({ id: z.string() });
 
 export const configResponse = z.object({ real: z.boolean() });
 
+export const pendingResponse = z.array(
+	z.object({ approval_id: z.string(), run_id: z.string(), query: z.string() }),
+);
+
 export const cartResponse = z.object({
 	lines: z.array(
 		z.object({

@@ -13,6 +13,7 @@ import {
 	configResponse,
 	evalResponse,
 	event,
+	pendingResponse,
 	runResponse,
 } from "./schema";
 
@@ -47,6 +48,15 @@ export const configQuery = queryOptions({
 	queryKey: ["config"],
 	queryFn: async () =>
 		configResponse.parse(await (await call("/config")).json()),
+});
+
+/** Approvals waiting in runs started over MCP. An older server has no /pending; its error just means no banner. */
+export const pendingQuery = queryOptions({
+	queryKey: ["pending"],
+	queryFn: async () =>
+		pendingResponse.parse(await (await call("/pending")).json()),
+	refetchInterval: 3000,
+	retry: false,
 });
 
 export const cartQuery = queryOptions({

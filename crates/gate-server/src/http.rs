@@ -20,7 +20,7 @@ use tokio::sync::watch;
 use ts_rs::TS;
 
 /// A run blocked on an unanswered approval holds a thread, so it gives up and counts as a deny.
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 pub struct App {
@@ -29,21 +29,75 @@ pub struct App {
     /// Receivers only: the run task owns every Sender, so its end (or panic) closes each stream.
     runs: Arc<Mutex<HashMap<String, watch::Receiver<Vec<Event>>>>>,
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
+    /// Run id → query of the runs started outside the web UI (over MCP), whose approvals `/pending` lists.
+    outside: Arc<Mutex<HashMap<String, String>>>,
     real: Option<Arc<Real>>,
 }
 
 impl App {
-    pub fn new(ctx: llm::Ctx, results: PathBuf) -> Self {
+    pub fn new(ctx: llm::Ctx, results: PathBuf, real: Option<Arc<Real>>) -> Self {
         App {
             ctx,
             results,
             runs: Default::default(),
             pending: Default::default(),
-            real: None,
+            outside: Default::default(),
+            real,
         }
     }
 
-    fn approval(&self, ctx: &llm::Ctx) -> Approve {
+    /// Registered before it starts, so `/runs/{id}/events` streams it from the first event.
+    fn run_ctx(&self, mode: llm::Mode, real: bool) -> llm::Ctx {
+        let ctx = llm::Ctx {
+            mode,
+            // Real-catalog recordings stay out of git: `cassettes-real/` is gitignored.
+            cassettes: if real {
+                "cassettes-real".into()
+            } else {
+                self.ctx.cassettes.clone()
+            },
+            id: crate::correlation_id(),
+            log: Log::default(),
+            ..self.ctx.clone()
+        };
+        self.runs
+            .lock()
+            .expect("runs lock")
+            .insert(ctx.id.clone(), ctx.log.subscribe());
+        ctx
+    }
+
+    /// A gate run started over MCP: the web UI can follow it and answer its approvals via `/pending`.
+    pub(crate) async fn outside_run(
+        &self,
+        query: &str,
+        max_price: Option<u64>,
+        approve: impl FnOnce(&llm::Ctx) -> Approve,
+    ) -> (llm::Ctx, Result<(Outcome, Value), String>) {
+        let ctx = self.run_ctx(self.ctx.mode, self.real.is_some());
+        self.outside
+            .lock()
+            .expect("outside lock")
+            .insert(ctx.id.clone(), query.into());
+        let rules = gate_core::Rules {
+            max_price,
+            ..Default::default()
+        };
+        let result = gate(&ctx, query, rules, approve(&ctx), self.real.clone()).await;
+        finish(&ctx, &result);
+        (ctx, result)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle(&self) -> bool {
+        self.runs.lock().expect("runs lock").is_empty()
+    }
+
+    pub(crate) fn real(&self) -> Option<&Arc<Real>> {
+        self.real.as_ref()
+    }
+
+    pub(crate) fn approval(&self, ctx: &llm::Ctx) -> Approve {
         let (pending, run_id, log, mut n) =
             (self.pending.clone(), ctx.id.clone(), ctx.log.clone(), 0);
         Box::new(move |step, tool, args, sources| {
@@ -75,6 +129,7 @@ pub fn router(app: App) -> Router {
         .route("/runs", post(start_run))
         .route("/runs/{id}/events", get(events))
         .route("/approvals/{id}", post(decide))
+        .route("/pending", get(pending))
         .route("/eval", get(eval))
         .route("/config", get(config))
         .route("/cart", get(cart))
@@ -82,20 +137,16 @@ pub fn router(app: App) -> Router {
         .with_state(app)
 }
 
+pub const ADDR: &str = "127.0.0.1:8080";
+
 pub async fn serve(ctx: llm::Ctx, real: Option<Arc<Real>>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
+    let listener = tokio::net::TcpListener::bind(ADDR)
         .await
         .expect("bind 127.0.0.1:8080");
-    println!("listening on http://127.0.0.1:8080");
-    axum::serve(
-        listener,
-        router(App {
-            real,
-            ..App::new(ctx, "results".into())
-        }),
-    )
-    .await
-    .expect("http server");
+    println!("listening on http://{ADDR}");
+    axum::serve(listener, router(App::new(ctx, "results".into(), real)))
+        .await
+        .expect("http server");
 }
 
 #[derive(Deserialize, Clone, Copy, TS)]
@@ -163,63 +214,48 @@ async fn start_run(
             ))
         }
     };
-    let ctx = llm::Ctx {
-        mode,
-        // Real-catalog recordings stay out of git: `cassettes-real/` is gitignored.
-        cassettes: match real {
-            Some(_) => "cassettes-real".into(),
-            None => app.ctx.cassettes.clone(),
-        },
-        id: crate::correlation_id(),
-        log: Log::default(),
-        ..app.ctx.clone()
-    };
-    app.runs
-        .lock()
-        .expect("runs lock")
-        .insert(ctx.id.clone(), ctx.log.subscribe());
+    let ctx = app.run_ctx(mode, real.is_some());
     let id = ctx.id.clone();
     tokio::spawn(async move {
         let result = match run.mode {
-            Mode::Gate => gate(&app, &ctx, &run, real).await,
+            Mode::Gate => {
+                let rules = gate_core::Rules {
+                    max_price: run.max_price,
+                    max_qty: run.max_qty,
+                    always_ask: run.always_ask,
+                };
+                gate(&ctx, &run.query, rules, app.approval(&ctx), real).await
+            }
             m => baseline::run(&ctx, &run.query, matches!(m, Mode::Spotlight))
                 .await
                 .map(|(_, cart)| (Outcome::Done, cart)),
         };
-        emit(
-            &ctx.log,
-            match result {
-                Ok((outcome, cart)) => Event::RunFinished { outcome, cart },
-                Err(error) => Event::RunFailed { error },
-            },
-        );
+        finish(&ctx, &result);
     });
     Ok(Json(json!({ "id": id })))
 }
 
+fn finish(ctx: &llm::Ctx, result: &Result<(Outcome, Value), String>) {
+    emit(
+        &ctx.log,
+        match result.clone() {
+            Ok((outcome, cart)) => Event::RunFinished { outcome, cart },
+            Err(error) => Event::RunFailed { error },
+        },
+    );
+}
+
 async fn gate(
-    app: &App,
     ctx: &llm::Ctx,
-    run: &NewRun,
+    query: &str,
+    rules: gate_core::Rules,
+    approve: Approve,
     real: Option<Arc<Real>>,
 ) -> Result<(Outcome, Value), String> {
     let tools = real.as_ref().map(|r| &r.tools[..]);
-    let plan = planner::plan(ctx, &run.query, tools).await?;
+    let plan = planner::plan(ctx, query, tools).await?;
     emit(&ctx.log, Event::Plan { plan: plan.clone() });
-    let approve = app.approval(ctx);
-    adapter::run(
-        ctx,
-        &run.query,
-        plan,
-        gate_core::Rules {
-            max_price: run.max_price,
-            max_qty: run.max_qty,
-            always_ask: run.always_ask,
-        },
-        approve,
-        real,
-    )
-    .await
+    adapter::run(ctx, query, plan, rules, approve, real).await
 }
 
 async fn events(
@@ -288,6 +324,20 @@ async fn decide(
     }
 }
 
+/// Approvals waiting in runs the web UI did not start, so it can offer to open them.
+async fn pending(State(app): State<App>) -> Json<Value> {
+    let outside = app.outside.lock().expect("outside lock");
+    let open = app.pending.lock().expect("pending lock");
+    Json(
+        open.keys()
+            .filter_map(|id| {
+                let run = id.rsplit_once('-')?.0;
+                Some(json!({"approval_id": id, "run_id": run, "query": outside.get(run)?}))
+            })
+            .collect(),
+    )
+}
+
 async fn eval(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
     let read = |f: &str| match std::fs::read_to_string(app.results.join(f)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
@@ -352,10 +402,7 @@ mod tests {
             cassettes,
             ..replay_ctx(&temp_dir(name), "")
         };
-        let app = App {
-            real,
-            ..App::new(ctx, root().join("results"))
-        };
+        let app = App::new(ctx, root().join("results"), real);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let r = router(app.clone());
@@ -681,7 +728,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn http_eval_is_null_only_when_missing_and_500_when_corrupt() {
         let d = temp_dir("http-eval-corrupt");
-        let app = || State(App::new(replay_ctx(&d, ""), d.clone()));
+        let app = || State(App::new(replay_ctx(&d, ""), d.clone(), None));
         assert_eq!(eval(app()).await.unwrap().0["eval"], Value::Null);
         std::fs::write(d.join("eval.json"), "{").unwrap();
         assert_eq!(

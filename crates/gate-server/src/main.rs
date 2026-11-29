@@ -4,6 +4,7 @@ mod eval;
 mod events;
 mod http;
 mod llm;
+mod mcp;
 mod mock_mcp;
 mod oauth;
 mod planner;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 const USAGE: &str = "usage: gate-server <command>
   run --mode gate|baseline|spotlight --replay|--live [--approve] [--max-price UAH] \"<query>\"
   serve [--live [--upstream mock|real]]
+  mcp [--live [--upstream mock|real]]   MCP server on stdio with one tool, shop; approvals in the client or the web UI on :8080
   eval retrieval|--replay|--live
   login
   mock-mcp";
@@ -40,22 +42,31 @@ async fn main() {
             }
         }
         Some("serve") => {
-            let args: Vec<String> = std::env::args().skip(2).collect();
-            let (mode, real) = parse_serve(&args).unwrap_or_else(|e| {
-                eprintln!("{e}");
-                std::process::exit(2)
-            });
-            let real = if real {
-                let r = real_tools::Real::connect().await.unwrap_or_else(|e| {
-                    eprintln!("real upstream: {e}");
-                    std::process::exit(1)
-                });
-                println!("real upstream: {} allowed tools", r.tools.len());
-                Some(Arc::new(r))
-            } else {
-                None
-            };
+            let (mode, real) = upstream().await;
             http::serve(ctx(mode), real).await
+        }
+        Some("mcp") => {
+            use rmcp::ServiceExt;
+            let (mode, real) = upstream().await;
+            let app = http::App::new(ctx(mode), "results".into(), real);
+            // stdout is the MCP transport, so every diagnostic goes to stderr.
+            let inbox = match tokio::net::TcpListener::bind(http::ADDR).await {
+                Ok(l) => {
+                    eprintln!("approval inbox on http://{}", http::ADDR);
+                    let router = http::router(app.clone());
+                    tokio::spawn(async move { axum::serve(l, router).await });
+                    true
+                }
+                Err(e) => {
+                    eprintln!("no web approval inbox: {} is busy ({e}); a write the client cannot ask about is denied", http::ADDR);
+                    false
+                }
+            };
+            let server = mcp::Gate::new(app, inbox)
+                .serve(rmcp::transport::stdio())
+                .await
+                .expect("mcp handshake");
+            server.waiting().await.expect("mcp server");
         }
         Some("eval") => {
             let result = match std::env::args().nth(2).as_deref() {
@@ -143,6 +154,24 @@ fn parse_serve(args: &[String]) -> Result<(llm::Mode, bool), &'static str> {
         ["--upstream", "real"] => Err("--upstream real needs --live: serve --live --upstream real"),
         _ => Err("usage: gate-server serve [--live [--upstream mock|real]]"),
     }
+}
+
+/// `serve` and `mcp` take the same flags. Prints to stderr: stdout is `mcp`'s transport.
+async fn upstream() -> (llm::Mode, Option<Arc<real_tools::Real>>) {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let (mode, real) = parse_serve(&args).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    if !real {
+        return (mode, None);
+    }
+    let r = real_tools::Real::connect().await.unwrap_or_else(|e| {
+        eprintln!("real upstream: {e}");
+        std::process::exit(1)
+    });
+    eprintln!("real upstream: {} allowed tools", r.tools.len());
+    (mode, Some(Arc::new(r)))
 }
 
 /// The counter keeps ids unique when the clock is coarser than the gap between two runs.
