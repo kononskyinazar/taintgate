@@ -1,4 +1,3 @@
-//! `gate-server login`: MCP OAuth (dynamic registration + PKCE) against the real Market connector.
 //! Tokens live only in `~/.taintgate/token.json`; nothing here prints or logs them.
 
 use serde_json::{json, Value};
@@ -55,7 +54,6 @@ pub async fn login() -> Result<(), String> {
     Ok(())
 }
 
-/// The current access token, refreshed first if it has expired.
 pub async fn access_token() -> Result<String, String> {
     let (token, saved_at) = load("token.json")?;
     if expired(&token, saved_at, unix_now()) {
@@ -64,7 +62,6 @@ pub async fn access_token() -> Result<String, String> {
     access(&token)
 }
 
-/// Swaps the refresh token for a new access token; also the caller's move on a 401.
 pub async fn refresh() -> Result<String, String> {
     let (client, _) = load("client.json")?;
     let (old, _) = load("token.json")?;
@@ -326,7 +323,6 @@ fn authorize_url(endpoint: &str, client_id: &str, state: &str, challenge: &str) 
     format!("{endpoint}?{q}")
 }
 
-/// `request_line` is the HTTP request line the browser sends to the loopback redirect.
 fn parse_callback(request_line: &str, state: &str) -> Result<String, String> {
     let q = request_line
         .split(' ')

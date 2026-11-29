@@ -120,7 +120,6 @@ fn repair_turns(resp: &Value, err: &str) -> [Value; 2] {
     ]
 }
 
-/// `real` is the real upstream's allowed tools; `None` plans for the mock shop.
 pub async fn plan(ctx: &Ctx, query: &str, real: Option<&[Tool]>) -> Result<Plan, String> {
     let mut messages = vec![json!({"role": "user", "content": query})];
     let first = llm::call(ctx, Role::Planner, &body(&messages, real)).await?;
@@ -245,7 +244,6 @@ mod tests {
         );
     }
 
-    /// The planner asks for an llm pick; the Haiku pick answers `index` over the fake's one router.
     async fn real_llm_pick_run(
         index: Value,
     ) -> (

@@ -20,7 +20,6 @@ pub(crate) const ALLOWED: [&str; 7] = [
     "market__create_checkout_link",
 ];
 
-/// Plan reads; every other allowed tool changes the cart (R1-04) or hands off checkout (R2-02).
 pub(crate) const READS: [&str; 3] = [
     "market__search_products",
     "market__get_product",
@@ -49,7 +48,6 @@ type Conn = RunningService<RoleClient, ()>;
 
 pub struct Real {
     pub(crate) tools: Vec<Tool>,
-    // ponytail: one connection, so runs' upstream calls queue; a pool if concurrent runs get slow.
     conn: Mutex<Conn>,
 }
 
@@ -171,7 +169,6 @@ pub(crate) mod tests {
 
     pub(crate) type Calls = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
 
-    /// Stands in for the connector: all 22 real tools, synthetic samples as JSON text, and a call log.
     /// Like the real one, it refuses an add that the cart was not read right before.
     struct Fake(Calls, Value);
 
@@ -324,7 +321,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Runs gate-core's own labelling over the tool's output; the `id` is only what the interpreter keys records by.
     fn labels(tool: &str, output: Value) -> impl Fn(&str) -> bool {
         let schema = Value::Object(
             (*allowed(real_tools())

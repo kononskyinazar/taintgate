@@ -165,7 +165,6 @@ fn call(upstream: &Upstream, name: &str, args: &WriteArgs) -> Result<Value, Stri
     }
 }
 
-/// The mock cart's shape, which the UI parses. A line missing either field is an error, never a guess.
 fn real_cart(cart: Value) -> Result<Value, String> {
     let lines = cart["lines"]
         .as_array()

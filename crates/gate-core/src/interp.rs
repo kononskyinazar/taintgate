@@ -86,7 +86,6 @@ fn resolve(vars: &HashMap<&str, Val>, args: &Args) -> Labeled<WriteArgs> {
 }
 
 /// The choice is steered by every value it compared, so the chosen `id` carries their sources too.
-/// `None` is no match; an index or sku that names no record is an error.
 fn pick(from: &str, rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut impl World) -> Result<Option<Labeled<Value>>, String> {
     let none = || format!("pick from `{from}` chose no record");
     let best = |f, max: bool| rows.iter().filter_map(|r| Some((num(r, f)? * if max { -1.0 } else { 1.0 }, r))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);

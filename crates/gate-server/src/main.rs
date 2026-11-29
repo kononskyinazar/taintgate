@@ -135,7 +135,6 @@ fn parse_run(args: &[String]) -> Result<RunArgs, String> {
     })
 }
 
-/// The real upstream is never replayed, so it needs `--live`.
 fn parse_serve(args: &[String]) -> Result<(llm::Mode, bool), &'static str> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] | ["--upstream", "mock"] => Ok((llm::Mode::Replay, false)),
