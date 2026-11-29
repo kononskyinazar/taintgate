@@ -64,7 +64,8 @@ export type NodeStatus =
 	| "blocked"
 	| "awaiting"
 	| "done"
-	| "failed";
+	| "failed"
+	| "skipped";
 export type GraphNode = {
 	step: Step;
 	status: NodeStatus;
@@ -208,6 +209,7 @@ export function deriveRun(events: RunEvent[]) {
 	let cart: z.infer<typeof cartBody>["cart"] | undefined;
 	let failure: string | undefined;
 	let state: "live" | "finished" | "failed" = "live";
+	let noMatch = false;
 	const settle = () => {
 		if (asked) asked.pending = false;
 	};
@@ -265,6 +267,7 @@ export function deriveRun(events: RunEvent[]) {
 			case "run_finished":
 				settle();
 				state = "finished";
+				noMatch = e.outcome === "NoMatch";
 				cart = cartBody.parse(e.cart).cart;
 				break;
 			case "run_failed":
@@ -290,12 +293,15 @@ export function deriveRun(events: RunEvent[]) {
 		};
 	};
 	const current =
-		state === "live" && !blocked
+		(state === "live" && !blocked) || noMatch
 			? steps.findIndex((_, i) => status[i] !== "done")
 			: -1;
+	// NoMatch stops at a read that came back empty or a pick that chose none: that step ran, the rest never will.
+	const rest = noMatch ? "skipped" : "pending";
 	const nodes: GraphNode[] = steps.map((step, i) => ({
 		step,
-		status: status[i] ?? (i === current ? "running" : "pending"),
+		status:
+			status[i] ?? (i === current ? (noMatch ? "done" : "running") : rest),
 		value: values[i],
 		fields: inputs(step).map((input) => field(i, input)),
 	}));
@@ -422,6 +428,7 @@ export function deriveRun(events: RunEvent[]) {
 		failure,
 		telemetry,
 		state,
+		noMatch,
 	};
 }
 

@@ -221,6 +221,33 @@ test("a failed run leaves unfinished steps pending and keeps the error", () => {
 	expect(deriveRun(parse(fixture.failed)).plan).toBeUndefined();
 });
 
+const noMatch: RunEvent = {
+	type: "run_finished",
+	outcome: "NoMatch",
+	cart: { cart: [] },
+};
+
+test("an empty search ends in a finished NoMatch: the read ran, later steps did not", () => {
+	const run = deriveRun([...upTo(approved, "plan"), noMatch]);
+	expect(run).toMatchObject({ state: "finished", noMatch: true, cart: [] });
+	expect(run.results).toBeUndefined();
+	expect(run.nodes.map((n) => n.status)).toEqual([
+		"done",
+		"skipped",
+		"skipped",
+	]);
+});
+
+test("a pick that finds none ends in NoMatch with the searched rows still shown", () => {
+	const events = [...upTo(approved, "node_state"), noMatch];
+	const run = deriveRun(events);
+	expect(run.noMatch).toBe(true);
+	expect(run.results?.rows).toHaveLength(5);
+	expect(run.results?.picked).toBeUndefined();
+	expect(statuses(events)).toEqual(["done", "done", "skipped"]);
+	expect(deriveRun(approved).noMatch).toBe(false);
+});
+
 test("a run without a plan still finishes with its cart and telemetry", () => {
 	const run = deriveRun([
 		approved[0],

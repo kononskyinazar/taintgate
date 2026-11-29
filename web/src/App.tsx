@@ -5,7 +5,7 @@ import { Skeleton } from "./components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { EvalPage } from "./eval/EvalPage";
 import { ApprovalDialog } from "./run/ApprovalDialog";
-import { type Protection, protections } from "./run/derive";
+import { type Protection, protections, summary } from "./run/derive";
 import { PlanGraph } from "./run/PlanGraph";
 import { Protections } from "./run/Protections";
 import { Results } from "./run/Results";
@@ -124,9 +124,32 @@ export default function App() {
 							{alert}
 						</p>
 					)}
+					{shown && run.noMatch && (
+						<section
+							aria-label="Нічого не знайдено"
+							className="grid max-w-[60ch] gap-1.5 text-sm"
+						>
+							<h2 className="text-base">Нічого не знайдено</h2>
+							<p>
+								За запитом «{session[runId]?.query}» магазин не має відповідного
+								товару.
+							</p>
+							{run.results && (
+								<p>
+									Пошук знайшов {summary(run.results.rows)}, але жоден не
+									відповідає запиту.
+								</p>
+							)}
+							<p className="text-text-muted">
+								Спробуйте сформулювати інакше: назвіть тип товару простіше або
+								приберіть суворий фільтр, як-от мінімальний рейтинг чи
+								максимальну ціну.
+							</p>
+						</section>
+					)}
 					{shown && run.results ? (
 						<Results results={run.results} />
-					) : shown && run.state !== "live" ? (
+					) : shown && run.noMatch ? null : shown && run.state !== "live" ? (
 						<p className="max-w-[60ch] text-text-muted">
 							{run.plan
 								? "Цей запуск не показав товарів. Кроки плану в «Деталях»."

@@ -11,6 +11,7 @@ const label: Record<NodeStatus, string> = {
 	blocked: "заблоковано",
 	done: "виконано",
 	failed: "помилка",
+	skipped: "не виконано",
 };
 
 const tone: Record<NodeStatus, string> = {
@@ -20,6 +21,7 @@ const tone: Record<NodeStatus, string> = {
 	blocked: "border-origin-untrusted text-origin-untrusted-fg",
 	done: "text-text-muted",
 	failed: "border-origin-untrusted text-origin-untrusted-fg",
+	skipped: "border-dashed text-text-muted",
 };
 
 // Handles only anchor edges; nothing is connectable, so they stay invisible.

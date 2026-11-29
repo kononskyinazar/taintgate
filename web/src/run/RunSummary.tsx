@@ -40,6 +40,11 @@ export function RunSummary({ run, real }: { run: Run; real: boolean }) {
 						</p>
 					)}
 					{asked && <Chain links={asked.chain} />}
+					{run.noMatch && (
+						<p className="text-text-muted">
+							Нічого не додано: відповідного товару не знайдено.
+						</p>
+					)}
 					<Cart real={real} mock={cart} />
 				</section>
 			)}
