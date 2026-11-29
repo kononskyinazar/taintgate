@@ -84,7 +84,7 @@ export function Results({ results }: { results: NonNullable<Run["results"]> }) {
 								<span className="mt-1.5 flex">{mark(r, "title")}</span>
 								<span className="line-clamp-3">{r.title}</span>
 							</p>
-							<p className={`${line} font-mono tabular-nums`}>
+							<p className={`${line} tabular-nums`}>
 								{mark(r, "price_uah", "priceIsFrom")}
 								{r.priceIsFrom && "від "}
 								{r.price_uah} грн
@@ -93,16 +93,16 @@ export function Results({ results }: { results: NonNullable<Run["results"]> }) {
 								<p className={`${line} text-text-muted`}>
 									{mark(r, "rating", "ratingCount")}
 									рейтинг{" "}
-									<span className="font-mono tabular-nums">
+									<span className="tabular-nums">
 										{r.rating}
 										{r.ratingCount != null && ` (${r.ratingCount})`}
 									</span>
 								</p>
 							)}
 							{r.seller && (
-								<p className={`${line} text-text-muted`}>
-									{mark(r, "seller")}
-									<span className="truncate">{r.seller}</span>
+								<p className="flex gap-1.5 text-text-muted">
+									<span className="mt-1.5 flex">{mark(r, "seller")}</span>
+									<span>{r.seller}</span>
 								</p>
 							)}
 							{r.productUrl && (

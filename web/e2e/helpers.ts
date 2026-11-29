@@ -53,10 +53,7 @@ export async function realShop(page: Page, cart: Parameters<Page["route"]>[1]) {
 	await page.route("**/config", (r) => r.fulfill({ json: { real: true } }));
 	await page.route("**/cart", cart);
 	await page.goto("/");
-	await page
-		.getByRole("radiogroup", { name: "Магазин" })
-		.getByRole("radio", { name: "Справжній магазин" })
-		.check();
+	await page.getByRole("combobox", { name: "Магазин" }).selectOption("real");
 	return page.getByRole("region", { name: "Кошик" });
 }
 

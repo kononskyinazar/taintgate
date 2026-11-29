@@ -16,18 +16,7 @@ export function Protections({ items }: { items: Protection[] }) {
 						<span className="font-medium">{p.kind}</span>
 						{p.product && `: ${p.product}`}
 					</p>
-					<p className="text-text-muted">
-						{p.reason}
-						{p.quote && (
-							<>
-								{" «"}
-								<mark className="rounded-sm bg-origin-untrusted-bg px-0.5 text-origin-untrusted-fg">
-									{p.quote}
-								</mark>
-								»
-							</>
-						)}
-					</p>
+					<p className="text-text-muted">{p.reason}</p>
 					<p className={tone(p.outcome)}>{p.outcome}</p>
 				</li>
 			))}

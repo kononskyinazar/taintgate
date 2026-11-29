@@ -162,6 +162,29 @@ export function sellerQuote(
 	return null;
 }
 
+const argName: Record<string, string> = {
+	sku: "артикул товару",
+	qty: "кількість",
+};
+
+/** Why the gate asked, in one plain sentence; the seller's own words stay behind «Деталі». */
+export function approvalWhy({
+	sources,
+	fields,
+}: Pick<Approval, "sources" | "fields">) {
+	if (sources.includes("ControlUntrusted"))
+		return "Цей товар обрала модель, яка читала описи продавців. Ці описи ніхто не перевіряв.";
+	if (originOf(sources) !== "untrusted")
+		return "Ви просили питати перед кожним додаванням.";
+	const names = fields
+		.filter((f) => originOf(f.sources) === "untrusted")
+		.map((f) => argName[f.name] ?? f.name)
+		.join(" і ");
+	return names
+		? `${names[0].toUpperCase()}${names.slice(1)} взято з тексту продавця.`
+		: "Запис залежить від тексту продавця.";
+}
+
 export function pickCoverage(
 	mode: PickMode,
 	seen: number,
@@ -445,7 +468,6 @@ export type Protection = {
 	kind: "Надіслано на схвалення" | "Заблоковано";
 	product?: string;
 	reason: string;
-	quote: string | null;
 	outcome: string;
 };
 
@@ -472,12 +494,7 @@ export function protections({
 			{
 				kind: "Надіслано на схвалення",
 				product: a.item?.title ?? a.args.sku,
-				reason: a.quote
-					? "Агент обрав товар через те, що написав продавець:"
-					: originOf(a.sources) === "untrusted"
-						? "Запис залежить від тексту продавця."
-						: "Ви просили питати перед кожним додаванням.",
-				quote: a.quote,
+				reason: approvalWhy(a),
 				outcome: blocked
 					? stopCopy[blocked.reason]
 					: nodes[a.step]?.status === "done"
@@ -497,7 +514,6 @@ export function protections({
 			kind: "Заблоковано",
 			product: results?.rows.find((r) => r.id === sku)?.title ?? sku,
 			reason: stopCopy[blocked.reason],
-			quote: null,
 			outcome: "Заблоковано",
 		},
 	];

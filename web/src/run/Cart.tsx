@@ -74,7 +74,7 @@ export function Cart({ real, mock }: { real: boolean; mock: Run["cart"] }) {
 				}))}
 			/>
 			{lines.length > 0 && (
-				<dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t pt-1.5 [&_dd]:text-right [&_dd]:font-mono [&_dd]:tabular-nums">
+				<dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t pt-1.5 [&_dd]:text-right [&_dd]:tabular-nums">
 					{!!discountUah && (
 						<>
 							<dt className="text-text-muted">Знижка</dt>
@@ -102,7 +102,7 @@ function Lines({ lines }: { lines: Line[] }) {
 					<span className={l.title ? undefined : "font-mono"}>
 						{l.title ?? l.key}
 					</span>
-					<span className="text-right font-mono tabular-nums">
+					<span className="text-right tabular-nums">
 						{l.price === undefined ? (
 							`× ${l.qty}`
 						) : (

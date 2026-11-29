@@ -9,10 +9,15 @@ export function Chain({ links }: { links: Link[] }) {
 				{links.map((l) => (
 					<li
 						key={l.key}
-						className="grid grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-2"
+						className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-2"
 					>
-						<span className="text-text-muted">
-							{l.label} <span className="font-mono text-xs">{l.detail}</span>
+						<span className="grid text-text-muted">
+							{l.label}
+							<span
+								className={`text-xs ${/^[a-z_]+$/.test(l.detail) ? "font-mono" : ""}`}
+							>
+								{l.detail}
+							</span>
 						</span>
 						<span>
 							<OriginPill origin={l.origin}>{l.value}</OriginPill>

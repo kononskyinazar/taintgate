@@ -41,7 +41,7 @@ function ModeLabel({ mode }: { mode: Run["mode"] }) {
 		<>
 			{name}
 			{approver && (
-				<span className="block max-w-[18ch] whitespace-normal text-sm font-normal text-text-muted">
+				<span className="block w-[28ch] whitespace-normal text-sm font-normal text-text-muted">
 					{approver}
 				</span>
 			)}

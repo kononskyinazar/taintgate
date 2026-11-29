@@ -34,8 +34,8 @@ export function Checkout({ ready }: { ready: boolean }) {
 					<Qr text={link.checkoutUrl} />
 					<p>
 						Відскануйте телефоном: до сплати{" "}
-						<span className="font-mono tabular-nums">{link.totalUah} грн</span>{" "}
-						без доставки.
+						<span className="tabular-nums">{link.totalUah} грн</span> без
+						доставки.
 					</p>
 					<a
 						href={link.checkoutUrl}

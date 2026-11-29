@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { Skeleton } from "./components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -35,6 +35,7 @@ export default function App() {
 	const [runId, setRunId] = useState<string>();
 	const [selected, setSelected] = useState<number>();
 	const [details, setDetails] = useState(false);
+	const resultsPanel = useRef<HTMLElement>(null);
 	const [session, setSession] = useState<
 		Record<string, { query: string; items: Protection[] }>
 	>({});
@@ -43,6 +44,8 @@ export default function App() {
 		onSuccess: (id, d) => {
 			setSession((s) => ({ ...s, [id]: { query: d.query, items: [] } }));
 			show(id);
+			// On a phone the results sit below the whole form; bring them into view.
+			resultsPanel.current?.scrollIntoView({ block: "nearest" });
 		},
 	});
 	const { run, stream } = useRun(runId);
@@ -85,13 +88,13 @@ export default function App() {
 		>
 			<header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-4 py-2.5">
 				<h1 className="text-base">TaintGate</h1>
-				<TabsList>
+				<TabsList className="max-sm:order-last">
 					<TabsTrigger value="run">Запуск</TabsTrigger>
 					<TabsTrigger value="eval">Оцінка</TabsTrigger>
 					<TabsTrigger value="protected">Захищено ({count})</TabsTrigger>
 				</TabsList>
-				<UpstreamSwitch draft={draft} onChange={setDraft} />
-				<div className="ml-auto">
+				<div className="ml-auto flex items-center gap-2">
+					<UpstreamSwitch draft={draft} onChange={setDraft} />
 					<ThemeToggle />
 				</div>
 			</header>
@@ -113,6 +116,7 @@ export default function App() {
 					/>
 				</section>
 				<section
+					ref={resultsPanel}
 					aria-label="Результати"
 					className="panel flex min-h-96 flex-col gap-4 overflow-auto p-4"
 				>

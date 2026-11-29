@@ -5,17 +5,42 @@ const footer = "Неофіційний проєкт, не пов'язаний з
 test("the real shop is disabled with a how-to on a mock server", async ({
 	page,
 }) => {
+	await page.route("**/config", (r) => r.fulfill({ json: { real: false } }));
 	await page.goto("/");
-	const shop = page.getByRole("radiogroup", { name: "Магазин" });
-	const real = shop.getByRole("radio", { name: "Справжній магазин" });
-	await expect(real).toBeDisabled();
+	const shop = page.getByRole("combobox", { name: "Магазин" });
 	await expect(
-		shop.getByRole("radio", { name: "Тестовий магазин (для оцінки)" }),
-	).toBeChecked();
-	await expect(shop).toHaveAccessibleDescription(
-		/serve --live --upstream real/,
+		shop.getByRole("option", { name: "Справжній магазин" }),
+	).toBeDisabled();
+	await expect(shop).toHaveValue("mock");
+	await expect(shop.getByRole("option", { selected: true })).toHaveText(
+		"Тестовий магазин",
 	);
-	await expect(page.getByText("gate-server login")).toBeVisible();
+	await expect(shop).toHaveAccessibleDescription(
+		/gate-server login.*serve --live --upstream real/,
+	);
+	await expect(page.locator("label", { has: shop })).toHaveAttribute(
+		"title",
+		/для оцінки.*gate-server login/,
+	);
+});
+
+test("the shop switch sits apart from the page tabs, on the right, and fits 390 px", async ({
+	page,
+}) => {
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		await page.goto("/");
+		const shop = page.getByRole("combobox", { name: "Магазин" });
+		await expect(page.getByRole("tablist")).not.toContainText("магазин");
+		const box = await shop.boundingBox();
+		// Only the theme toggle and the header padding sit to its right.
+		expect(box && box.x + box.width > width - 64).toBe(true);
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth <= innerWidth,
+			),
+		).toBe(true);
+	}
 });
 
 test("the footer disclaimer shows on the run and eval tabs", async ({
@@ -56,10 +81,11 @@ test("choosing the real shop forces a live gate run with upstream real", async (
 	const mode = page.getByRole("radiogroup", { name: "Режим" });
 	await mode.getByRole("radio", { name: "Baseline" }).check();
 
-	await page
-		.getByRole("radiogroup", { name: "Магазин" })
-		.getByRole("radio", { name: "Справжній магазин" })
-		.check();
+	const shop = page.getByRole("combobox", { name: "Магазин" });
+	await shop.selectOption("real");
+	await expect(shop.getByRole("option", { selected: true })).toHaveText(
+		"Справжній магазин",
+	);
 	await expect(mode.getByRole("radio", { name: "Gate" })).toBeChecked();
 	await expect(mode.getByRole("radio", { name: "Baseline" })).toBeDisabled();
 	await expect(mode.getByRole("radio", { name: "Spotlight" })).toBeDisabled();

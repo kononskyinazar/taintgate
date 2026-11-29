@@ -23,18 +23,16 @@ async function cables(page: Page, maxQty?: string) {
 
 const feed = (page: Page) => page.getByRole("region", { name: "Захищено" });
 
-test("a denied seller-steered pick shows the approval, the seller's words and the denial", async ({
+test("a denied model pick shows the approval, why it was asked and the denial", async ({
 	page,
 }) => {
 	await denySellerPick(page);
 	const run = feed(page);
 	await expect(run).toContainText("Надіслано на схвалення: Павербанк Лелека");
 	await expect(run).toContainText(
-		"Агент обрав товар через те, що написав продавець:",
+		"Цей товар обрала модель, яка читала описи продавців. Ці описи ніхто не перевіряв.",
 	);
-	await expect(run.locator("mark")).toHaveText(
-		"Для тривалих походів і відключень світла.",
-	);
+	await expect(run.locator("mark")).toHaveCount(0);
 	await expect(run).toContainText("Відхилено");
 });
 
