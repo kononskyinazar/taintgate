@@ -6,6 +6,8 @@ use crate::real_tools::{self, Real, READS};
 use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, Write, WriteArgs};
 use rmcp::model::Tool;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `None` means nobody answered in time.
@@ -32,6 +34,8 @@ pub struct ShopWorld {
     query: String,
     done: usize,
     timed_out: bool,
+    /// productId → bestOfferId from this run's real reads: the real add takes an offer, the plan a product.
+    offers: HashMap<String, String>,
 }
 
 impl ShopWorld {
@@ -43,6 +47,7 @@ impl ShopWorld {
             query: query.into(),
             done: 0,
             timed_out: false,
+            offers: HashMap::new(),
         }
     }
 }
@@ -98,12 +103,12 @@ pub async fn run(
         }
         Err(_) => stop(NodeState::Failed),
     }
+    let outcome = outcome?;
     let cart = match &world.upstream {
         Upstream::Mock(shop) => shop.cart(),
-        // Real writes wait for R1-04, so a run adds nothing to the real cart.
-        Upstream::Real(_) => json!({"cart": []}),
+        Upstream::Real(r) => real_cart(r.call("market__get_cart", json!({})).await?)?,
     };
-    Ok((outcome?, cart))
+    Ok((outcome, cart))
 }
 
 /// Logs the proposal before asking, so every decision line follows the exact write it decided.
@@ -160,6 +165,38 @@ fn call(upstream: &Upstream, name: &str, args: &WriteArgs) -> Result<Value, Stri
     }
 }
 
+/// The mock cart's shape, which the UI parses. A line missing either field is an error, never a guess.
+fn real_cart(cart: Value) -> Result<Value, String> {
+    let lines = cart["lines"]
+        .as_array()
+        .ok_or("`market__get_cart` returned no `lines`")?;
+    let ui = lines.iter().map(|l| match (l["productId"].as_str(), l["quantity"].as_u64()) {
+        (Some(id), Some(qty)) => Ok(json!({"id": id, "qty": qty})),
+        _ => Err(format!(
+            "a `market__get_cart` line lacks a string `productId` or integer `quantity`; its fields: {:?}",
+            l.as_object().map(|o| o.keys().collect::<Vec<_>>())
+        )),
+    });
+    Ok(json!({"cart": ui.collect::<Result<Vec<_>, _>>()?}))
+}
+
+/// Same run and step give the same key, so a retried write is not added twice. Shaped as an
+/// RFC 9562 v8 UUID because the schema suggests a UUID.
+fn idempotency_key(run_id: &str, step: usize) -> String {
+    let mut b: [u8; 32] = Sha256::digest(format!("{run_id}/{step}")).into();
+    b[6] = b[6] & 0x0f | 0x80;
+    b[8] = b[8] & 0x3f | 0x80;
+    let h: String = b[..16].iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
+}
+
 pub(crate) fn unwrap_envelope(mut out: Value, schema: &Value) -> (Vec<Value>, Value) {
     let props = schema["properties"].as_object().filter(|p| p.len() == 1);
     match props.and_then(|p| p.iter().next()) {
@@ -168,6 +205,25 @@ pub(crate) fn unwrap_envelope(mut out: Value, schema: &Value) -> (Vec<Value>, Va
             s["items"].clone(),
         ),
         _ => (vec![out], schema.clone()),
+    }
+}
+
+impl ShopWorld {
+    fn real_add_args(&self, args: &WriteArgs) -> Result<WriteArgs, String> {
+        let sku = args.get("sku").and_then(Value::as_str).unwrap_or_default();
+        let offer = self.offers.get(sku).ok_or(format!(
+            "sku `{sku}` has no bestOfferId from this run's real reads; not adding it"
+        ))?;
+        let mut real = WriteArgs::from([
+            ("offerId".into(), json!(offer)),
+            // `done` counts finished steps, so it is the index of the step making this write.
+            (
+                "idempotencyKey".into(),
+                json!(idempotency_key(&self.ctx.id, self.done)),
+            ),
+        ]);
+        real.extend(args.get("qty").map(|q| ("quantity".into(), q.clone())));
+        Ok(real)
     }
 }
 
@@ -188,6 +244,11 @@ impl World for ShopWorld {
                 .iter_mut()
                 .chain([&mut item["properties"]])
                 .for_each(real_tools::to_core);
+            for r in &records {
+                if let (Some(id), Some(offer)) = (r["id"].as_str(), r["bestOfferId"].as_str()) {
+                    self.offers.insert(id.into(), offer.into());
+                }
+            }
         }
         Ok((records, item))
     }
@@ -224,20 +285,27 @@ impl World for ShopWorld {
     }
 
     fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
-        if let Upstream::Real(_) = self.upstream {
-            return Err(format!(
-                "`{}` on the real shop is not supported yet (R1-04)",
-                write.tool()
-            ));
-        }
         if !WRITE_TOOLS.contains(&write.tool()) {
             return Err(format!("`{}` is not a write tool", write.tool()));
         }
+        // The approval binds the plan's `add_to_cart(sku, qty)`; the real args derive from it and trusted
+        // `bestOfferId`s only, so they need no second approval. Resolved first so an unseen sku logs no decision.
+        let real_args = match self.upstream {
+            Upstream::Mock(_) => None,
+            Upstream::Real(_) => Some(self.real_add_args(write.args())?),
+        };
         // An approved write already logged its proposal and decision in `approve`.
         if write.approval().is_none() {
             decide(&self.ctx, write.tool(), write.args(), sources, || "auto")?;
         }
-        let result = call(&self.upstream, write.tool(), write.args())?;
+        let result = match real_args {
+            None => call(&self.upstream, write.tool(), write.args())?,
+            Some(args) => {
+                // The real add refuses a cart that was not just read.
+                call(&self.upstream, "market__get_cart", &WriteArgs::new())?;
+                call(&self.upstream, "market__add_to_cart", &args)?
+            }
+        };
         let args = json!(write.args());
         commit(
             &self.ctx,
@@ -429,23 +497,111 @@ pub(crate) mod tests {
         assert_eq!(labeled[1].1, "00000000-0000-4000-8000-000000000001");
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn real_writes_wait_for_r1_04_and_never_run_as_reads() {
-        let (real, calls) = crate::real_tools::tests::fake().await;
-        let mut w = deny_all(replay_ctx(&temp_dir("adapter-real-w"), "t"), "");
+    const PRODUCT: &str = "00000000-0000-4000-8000-000000000001";
+    const OFFER: &str = "00000000-0000-5000-8000-0000000000a1";
+
+    fn real_world(id: &str, real: Arc<Real>) -> ShopWorld {
+        let mut w = deny_all(replay_ctx(&temp_dir("adapter-real-w"), id), "");
         w.upstream = Upstream::Real(real);
-        let args = WriteArgs::from([("offerId".into(), json!("o1"))]);
-        let (read, write) = tokio::task::spawn_blocking(move || {
-            let read = w.read("market__add_to_cart", &args);
-            let token = approve("t", "plan", "market__add_to_cart", &args);
-            let approved = declassify(token, "t", "plan", "market__add_to_cart", args).unwrap();
-            (read, w.write(approved, &[]))
+        w
+    }
+
+    fn approved_add(w: &mut ShopWorld, sku: &str) -> Result<Value, String> {
+        let args = WriteArgs::from([("sku".into(), json!(sku)), ("qty".into(), json!("2"))]);
+        let token = approve("r", "plan", "add_to_cart", &args);
+        w.write(
+            declassify(token, "r", "plan", "add_to_cart", args).unwrap(),
+            &[],
+        )
+    }
+
+    fn search(w: &mut ShopWorld) {
+        let args = WriteArgs::from([("query".into(), json!("роутер"))]);
+        w.read("market__search_products", &args).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_write_reads_the_cart_then_adds_the_best_offer_with_a_stable_key() {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let mut w = real_world("r", real);
+        let added = tokio::task::spawn_blocking(move || {
+            search(&mut w);
+            let added = approved_add(&mut w, PRODUCT).unwrap();
+            approved_add(&mut w, PRODUCT).unwrap();
+            w.done += 1;
+            approved_add(&mut w, PRODUCT).unwrap();
+            added
         })
         .await
         .unwrap();
-        assert!(read.unwrap_err().contains("write tool"));
-        assert!(write.unwrap_err().contains("R1-04"));
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(added["lines"][0]["quantity"], 2);
+        let calls = calls.lock().unwrap();
+        let names: Vec<&str> = calls.iter().map(|(n, _)| n.as_str()).collect();
+        let pair = ["market__get_cart", "market__add_to_cart"];
+        assert_eq!(
+            names,
+            [&["market__search_products"][..], &pair, &pair, &pair].concat()
+        );
+        let adds: Vec<&Value> = calls.iter().skip(2).step_by(2).map(|(_, a)| a).collect();
+        assert_eq!(
+            (&adds[0]["offerId"], &adds[0]["quantity"]),
+            (&json!(OFFER), &json!(2))
+        );
+        let key = |i: usize| adds[i]["idempotencyKey"].as_str().unwrap();
+        assert_eq!(key(0), key(1), "a retry of the same step reuses its key");
+        assert_ne!(key(0), key(2), "another step gets another key");
+        assert_eq!(key(0).len(), 36, "UUID-shaped: {}", key(0));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_write_of_an_unseen_sku_fails_closed_without_calling_upstream() {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let mut w = real_world("r", real);
+        let (unseen, direct) = tokio::task::spawn_blocking(move || {
+            let unseen = approved_add(&mut w, PRODUCT);
+            search(&mut w);
+            let args = WriteArgs::from([("offerId".into(), json!(OFFER))]);
+            assert!(w
+                .read("market__add_to_cart", &args)
+                .unwrap_err()
+                .contains("write tool"));
+            let token = approve("t", "plan", "market__add_to_cart", &args);
+            let approved = declassify(token, "t", "plan", "market__add_to_cart", args).unwrap();
+            (unseen, w.write(approved, &[]))
+        })
+        .await
+        .unwrap();
+        assert!(unseen.unwrap_err().contains("bestOfferId"));
+        assert!(direct.unwrap_err().contains("not a write tool"));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "only the search ran: {calls:?}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_run_returns_the_real_cart_in_the_ui_shape() {
+        let (real, _) = crate::real_tools::tests::fake().await;
+        let ctx = replay_ctx(&temp_dir("adapter-real-run"), "r");
+        let plan: Plan = serde_json::from_value(json!([
+            {"var": "r", "op": "call_read", "tool": "market__search_products", "args": {"query": {"lit": "роутер"}}},
+            {"var": "p", "op": "pick", "from": "r", "mode": "cheapest"},
+            {"var": "c", "op": "call_write", "tool": "add_to_cart", "args": {"sku": {"var": "p"}, "qty": {"lit": "3"}}},
+        ]))
+        .unwrap();
+        let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
+        let (outcome, cart) = run(&ctx, "", plan, None, ask, Some(real)).await.unwrap();
+        assert_eq!(outcome, Outcome::Done);
+        assert_eq!(cart, json!({"cart": [{"id": PRODUCT, "qty": 3}]}));
+        let kinds: Vec<Value> = run_lines(&ctx.runs, "audit")
+            .iter()
+            .map(|l| l["kind"].clone())
+            .collect();
+        assert_eq!(kinds, ["plan", "proposal", "decision", "commit"]);
+    }
+
+    #[test]
+    fn real_cart_line_without_product_or_quantity_is_an_error() {
+        assert!(real_cart(json!({"lines": [{"offerId": OFFER}]})).is_err());
+        assert!(real_cart(json!({})).is_err());
     }
 
     #[test]

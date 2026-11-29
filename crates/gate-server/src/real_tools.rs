@@ -167,11 +167,13 @@ pub(crate) mod tests {
     };
     use rmcp::service::RequestContext;
     use rmcp::{ErrorData, RoleServer, ServerHandler};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    /// Stands in for the connector: all 22 real tools, synthetic samples as JSON text, and a call counter.
-    struct Fake(Arc<AtomicUsize>);
+    pub(crate) type Calls = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+    /// Stands in for the connector: all 22 real tools, synthetic samples as JSON text, and a call log.
+    /// Like the real one, it refuses an add that the cart was not read right before.
+    struct Fake(Calls);
 
     impl ServerHandler for Fake {
         fn get_info(&self) -> ServerConfig {
@@ -191,19 +193,32 @@ pub(crate) mod tests {
             req: CallToolRequestParams,
             _: RequestContext<RoleServer>,
         ) -> Result<CallToolResponse, ErrorData> {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            let name = match req.name.as_ref() {
-                "market__search_products" => "search",
-                "market__get_product" => "get_product",
-                _ => "cart_one_line",
+            let mut calls = self.0.lock().unwrap();
+            let args = Value::Object(req.arguments.clone().unwrap_or_default());
+            let read_cart = calls.last().is_some_and(|(n, _)| n == "market__get_cart");
+            calls.push((req.name.to_string(), args.clone()));
+            let added = calls.iter().rev().find(|(n, _)| n == "market__add_to_cart");
+            let mut cart = added.map_or(sample("empty_cart"), |(_, a)| {
+                let mut c = sample("cart_one_line");
+                c["lines"][0]["quantity"] = a["quantity"].clone();
+                c
+            });
+            let out = match req.name.as_ref() {
+                "market__search_products" => sample("search"),
+                "market__get_product" => sample("get_product"),
+                "market__add_to_cart" if !read_cart => {
+                    let refused = ContentBlock::text("read the cart first");
+                    return Ok(CallToolResult::error(vec![refused]).into());
+                }
+                _ => cart.take(),
             };
-            let text = ContentBlock::text(sample(name).to_string());
+            let text = ContentBlock::text(out.to_string());
             Ok(CallToolResult::success(vec![text]).into())
         }
     }
 
-    pub(crate) async fn fake() -> (Arc<Real>, Arc<AtomicUsize>) {
-        let calls = Arc::new(AtomicUsize::new(0));
+    pub(crate) async fn fake() -> (Arc<Real>, Calls) {
+        let calls = Calls::default();
         let (server, client) = tokio::io::duplex(1 << 16);
         let fake = Fake(calls.clone());
         tokio::spawn(async move { fake.serve(server).await.unwrap().waiting().await });
@@ -225,13 +240,13 @@ pub(crate) mod tests {
                 assert!(e.contains("allowlist"), "{e}");
             }
         }
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(calls.lock().unwrap().is_empty());
         let out = real
             .call("market__search_products", json!({"query": "роутер"}))
             .await
             .unwrap();
         assert_eq!(out, sample("search"), "JSON parsed out of the text block");
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(calls.lock().unwrap().len(), 1);
     }
 
     #[test]
