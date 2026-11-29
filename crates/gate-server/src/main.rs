@@ -5,6 +5,7 @@ mod events;
 mod http;
 mod llm;
 mod mock_mcp;
+mod oauth;
 mod planner;
 mod quarantined;
 mod retrieval;
@@ -16,6 +17,7 @@ const USAGE: &str = "usage: gate-server <command>
   run --mode gate|baseline|spotlight --replay|--live [--approve] [--max-price UAH] \"<query>\"
   serve [--live]
   eval retrieval|--replay|--live
+  login
   mock-mcp";
 
 #[tokio::main(flavor = "current_thread")]
@@ -56,6 +58,12 @@ async fn main() {
             };
             if let Err(e) = result {
                 eprintln!("eval failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        Some("login") => {
+            if let Err(e) = oauth::login().await {
+                eprintln!("login failed: {e}");
                 std::process::exit(1);
             }
         }
