@@ -41,7 +41,7 @@ This is the real monobank Market catalog. Its records name the product id `id`, 
 Every arg value is a string. To market__search_products pass only query, priceFromUah, priceToUah, minRatingOutOf5 and limit, never filters, categories, sort or offset:
 - query: the kind of product in the shopper's words, without price, rating or verbs ("Wi-Fi роутер").
 - limit: "24", so the pick sees the whole first page.
-- minRatingOutOf5 takes whole stars: round a minimum rating down ("від 4.5" → "4").
+- minRatingOutOf5: a minimum rating from the request, exactly as asked ("від 4.5" → "4.5").
 - priceToUah / priceFromUah: a price limit from the request.
 Pick "cheapest" when the request asks for the cheapest, "top_rated" when it asks for the highest rating, and "llm" when it asks for the best product, the best one for a purpose, or a choice by taste ("найкращий роутер для великої квартири", "найкращий стейк").
 Every plan ends in add_to_cart of the picked product, qty "1" unless the request names a quantity; a question about which product to buy is a request to choose one and add it, and the gateway asks the shopper before an llm pick is added. For several kinds of product, plan one search, pick and add_to_cart for each.
@@ -213,7 +213,7 @@ mod tests {
         let lit = |name: &str, v: &str| json!({"name": name, "value": {"lit": v}});
         let steps = json!([
             {"var": "hits", "op": "call_read", "tool": "market__search_products", "args": [
-                lit("query", "Wi-Fi роутер"), lit("minRatingOutOf5", "4"), lit("limit", "24")]},
+                lit("query", "Wi-Fi роутер"), lit("minRatingOutOf5", "4.5"), lit("limit", "24")]},
             {"var": "item", "op": "pick", "from": "hits", "mode": "cheapest"},
             {"var": "cart", "op": "call_write", "tool": "add_to_cart", "args": [
                 {"name": "sku", "value": {"var": "item"}}, lit("qty", "1")]},
@@ -242,6 +242,68 @@ mod tests {
         assert_eq!(
             (&add["offerId"], &add["quantity"]),
             (&json!("00000000-0000-5000-8000-0000000000a1"), &json!(1))
+        );
+    }
+
+    /// The planner asks for an llm pick; the Haiku pick answers `index` over the fake's one router.
+    async fn real_llm_pick_run(
+        index: Value,
+    ) -> (
+        Result<gate_core::Outcome, String>,
+        usize,
+        Vec<Vec<gate_core::Source>>,
+    ) {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let ctx = replay_ctx(&temp_dir("real-llm-pick"), "r");
+        let q = "Який роутер найкращий для великої квартири?";
+        let steps = json!([
+            {"var": "hits", "op": "call_read", "tool": "market__search_products", "args": [
+                {"name": "query", "value": {"lit": "Wi-Fi роутер"}}]},
+            {"var": "item", "op": "pick", "from": "hits", "mode": "llm"},
+            {"var": "cart", "op": "call_write", "tool": "add_to_cart", "args": [
+                {"name": "sku", "value": {"var": "item"}}, {"name": "qty", "value": {"lit": "1"}}]},
+        ]);
+        let ask = [json!({"role": "user", "content": q})];
+        put_cassette(&ctx.cassettes, &body(&ask, Some(&real.tools)), reply(steps));
+        let mut router = crate::real_tools::tests::sample("search")["products"][0].clone();
+        crate::real_tools::to_core(&mut router);
+        let pick = crate::quarantined::pick_body(q, &json!([router]), true);
+        put_cassette(
+            &ctx.cassettes,
+            &pick,
+            text_reply(&json!({"index": index}).to_string()),
+        );
+        let p = plan(&ctx, q, Some(&real.tools)).await.unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let deny: crate::adapter::Approve = Box::new(move |_, _, _, s| {
+            tx.send(s.to_vec()).unwrap();
+            Some(false)
+        });
+        let outcome = crate::adapter::run(&ctx, q, p, None, deny, Some(real)).await;
+        let adds = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n == "market__add_to_cart")
+            .count();
+        (outcome.map(|(o, _)| o), adds, rx.try_iter().collect())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_llm_pick_that_matches_nothing_ends_in_no_match_without_writing() {
+        let (outcome, adds, asked) = real_llm_pick_run(Value::Null).await;
+        assert_eq!(outcome, Ok(gate_core::Outcome::NoMatch));
+        assert_eq!((adds, asked.len()), (0, 0));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_llm_pick_of_an_index_still_asks_for_approval() {
+        let (outcome, adds, asked) = real_llm_pick_run(json!(0)).await;
+        assert_eq!(outcome, Ok(gate_core::Outcome::Denied));
+        assert_eq!(adds, 0);
+        assert!(
+            asked.len() == 1 && asked[0].contains(&gate_core::Source::ControlUntrusted),
+            "{asked:?}"
         );
     }
 

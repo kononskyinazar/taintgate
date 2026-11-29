@@ -173,7 +173,7 @@ pub(crate) mod tests {
 
     /// Stands in for the connector: all 22 real tools, synthetic samples as JSON text, and a call log.
     /// Like the real one, it refuses an add that the cart was not read right before.
-    struct Fake(Calls);
+    struct Fake(Calls, Value);
 
     impl ServerHandler for Fake {
         fn get_info(&self) -> ServerConfig {
@@ -204,7 +204,7 @@ pub(crate) mod tests {
                 c
             });
             let out = match req.name.as_ref() {
-                "market__search_products" => sample("search"),
+                "market__search_products" => self.1.clone(),
                 "market__get_product" => sample("get_product"),
                 "market__add_to_cart" if !read_cart => {
                     let refused = ContentBlock::text("read the cart first");
@@ -218,9 +218,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn fake() -> (Arc<Real>, Calls) {
+        fake_search(sample("search")).await
+    }
+
+    pub(crate) async fn fake_search(search: Value) -> (Arc<Real>, Calls) {
         let calls = Calls::default();
         let (server, client) = tokio::io::duplex(1 << 16);
-        let fake = Fake(calls.clone());
+        let fake = Fake(calls.clone(), search);
         tokio::spawn(async move { fake.serve(server).await.unwrap().waiting().await });
         let real = Real::new(().serve(client).await.unwrap()).await.unwrap();
         (Arc::new(real), calls)
@@ -284,7 +288,7 @@ pub(crate) mod tests {
         serde_json::from_str(include_str!("../../../fixtures/real/tools.json")).unwrap()
     }
 
-    fn sample(name: &str) -> Value {
+    pub(crate) fn sample(name: &str) -> Value {
         let all: Value =
             serde_json::from_str(include_str!("../../../fixtures/real/samples.json")).unwrap();
         all[name].clone()
@@ -299,7 +303,7 @@ pub(crate) mod tests {
         fn extract(&mut self, _: &Value, _: &str) -> Result<Value, String> {
             unreachable!()
         }
-        fn pick(&mut self, _: &Value) -> Result<usize, String> {
+        fn pick(&mut self, _: &Value) -> Result<Option<usize>, String> {
             unreachable!()
         }
         fn approve(

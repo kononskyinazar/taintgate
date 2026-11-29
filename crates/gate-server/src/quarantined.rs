@@ -34,9 +34,19 @@ fn extract_body(text: &Value, target: &str) -> Result<Value, String> {
     Ok(body(&task, text, json!({"value": target_schema(target)?})))
 }
 
-pub(crate) fn pick_body(query: &str, candidates: &Value) -> Value {
+/// Only the real catalog may answer null: the mock body stays byte-identical, so its cassette keys hold.
+pub(crate) fn pick_body(query: &str, candidates: &Value, real: bool) -> Value {
     let task = format!("The shopper asked: {query}\nChoose the best product for this request. Answer with its 0-based index in the data array.");
-    body(&task, candidates, json!({"index": {"type": "integer"}}))
+    if !real {
+        return body(&task, candidates, json!({"index": {"type": "integer"}}));
+    }
+    let task =
+        format!("{task} If none of the products is what the shopper asked for, answer null.");
+    body(
+        &task,
+        candidates,
+        json!({"index": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}),
+    )
 }
 
 async fn ask(ctx: &Ctx, body: Value, field: &str) -> Result<Value, String> {
@@ -49,10 +59,18 @@ pub async fn extract(ctx: &Ctx, text: &Value, target: &str) -> Result<Value, Str
 }
 
 /// An index past the end is gate-core's to reject: it owns the rows.
-pub async fn pick(ctx: &Ctx, query: &str, candidates: &Value) -> Result<usize, String> {
-    let i = ask(ctx, pick_body(query, candidates), "index").await?;
+pub async fn pick(
+    ctx: &Ctx,
+    query: &str,
+    candidates: &Value,
+    real: bool,
+) -> Result<Option<usize>, String> {
+    let i = ask(ctx, pick_body(query, candidates, real), "index").await?;
+    if real && i.is_null() {
+        return Ok(None);
+    }
     i.as_u64()
-        .map(|i| i as usize)
+        .map(|i| Some(i as usize))
         .ok_or(format!("quarantined pick: {i} is not an index"))
 }
 
@@ -108,7 +126,7 @@ mod tests {
             content(&b).ends_with(r#"<data>"ціна 349 грн"</data>"#),
             "{b}"
         );
-        let p = pick_body(Q, &json!(["p01"]));
+        let p = pick_body(Q, &json!(["p01"]), false);
         assert!(content(&p).ends_with(r#"<data>["p01"]</data>"#), "{p}");
         assert!(p.get("tools").is_none());
         assert!(extract_body(&json!("x"), "email").is_err());
@@ -159,7 +177,7 @@ mod tests {
     async fn pick_run(index: Value) -> (Result<Outcome, String>, Vec<Vec<Source>>) {
         let d = temp_dir(&format!("pick-{index}"));
         let hits = read("search_products", "query", "павербанк");
-        cassette(&d, &pick_body(Q, &hits), json!({"index": index}));
+        cassette(&d, &pick_body(Q, &hits, false), json!({"index": index}));
         run_plan(
             &d,
             r#"[
@@ -178,6 +196,15 @@ mod tests {
         assert!(
             asked.len() == 1 && asked[0].contains(&Source::ControlUntrusted),
             "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn mock_pick_body_is_pinned_so_mock_cassette_keys_never_move() {
+        let hits = read("search_products", "query", "павербанк");
+        assert_eq!(
+            llm::cassette_key(&pick_body(Q, &hits, false)),
+            "6839a8b28f7d4908d74fc7d6b413c22dfce1008f6062493995ad1bc941750346"
         );
     }
 

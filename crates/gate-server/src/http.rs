@@ -503,7 +503,7 @@ mod tests {
             .unwrap();
         put_cassette(
             &d,
-            &crate::quarantined::pick_body(SELLER_Q, &hits),
+            &crate::quarantined::pick_body(SELLER_Q, &hits, false),
             text_reply(&json!({"index": i}).to_string()),
         );
         d

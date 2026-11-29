@@ -7,7 +7,8 @@ pub trait World {
     /// The tool's records plus its output schema, whose `x-trust` annotations label each field.
     fn read(&mut self, tool: &str, args: &WriteArgs) -> Result<(Vec<Value>, Value), String>;
     fn extract(&mut self, text: &Value, target: &str) -> Result<Value, String>;
-    fn pick(&mut self, candidates: &Value) -> Result<usize, String>;
+    /// `None`: no candidate is what the user asked for, which may only stop the run.
+    fn pick(&mut self, candidates: &Value) -> Result<Option<usize>, String>;
     /// Blocks until the human answers, so a server runs `run` on a blocking thread. On approve it
     /// mints with `approve(run_id, plan_hash, tool, args)` over exactly what the human was shown.
     fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Result<Option<ApprovalToken>, String>;
@@ -21,6 +22,7 @@ pub enum Outcome {
     Denied,
     OverBudget,
     Rejected(Rejected),
+    NoMatch,
 }
 
 enum Val {
@@ -84,7 +86,9 @@ fn resolve(vars: &HashMap<&str, Val>, args: &Args) -> Labeled<WriteArgs> {
 }
 
 /// The choice is steered by every value it compared, so the chosen `id` carries their sources too.
-fn pick(rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut impl World) -> Result<Option<Labeled<Value>>, String> {
+/// `None` is no match; an index or sku that names no record is an error.
+fn pick(from: &str, rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut impl World) -> Result<Option<Labeled<Value>>, String> {
+    let none = || format!("pick from `{from}` chose no record");
     let best = |f, max: bool| rows.iter().filter_map(|r| Some((num(r, f)? * if max { -1.0 } else { 1.0 }, r))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
     let (row, by, steer) = match mode {
         PickMode::Cheapest => (best("price_uah", false), "price_uah", vec![]),
@@ -93,10 +97,13 @@ fn pick(rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut im
             let sku = arg(vars, sku);
             (rows.iter().find(|r| field(r, "id").is_some_and(|id| id.value == sku.value)), "id", sku.sources)
         }
-        PickMode::Llm => return Ok(rows.get(world.pick(&flat_rows(rows).value)?).and_then(|r| field(r, "id")).cloned().map(pick_llm)),
+        PickMode::Llm => {
+            let Some(i) = world.pick(&flat_rows(rows).value)? else { return Ok(None) };
+            return rows.get(i).and_then(|r| field(r, "id")).cloned().map(|l| Some(pick_llm(l))).ok_or_else(none);
+        }
     };
     let compared: Vec<Source> = rows.iter().filter_map(|r| field(r, by)).flat_map(|l| l.sources.clone()).chain(steer).collect();
-    Ok(row.and_then(|r| field(r, "id")).cloned().map(|l| l.taint(&compared)))
+    row.and_then(|r| field(r, "id")).cloned().map(|l| Some(l.taint(&compared))).ok_or_else(none)
 }
 
 /// Shop domain rule, so core knows `sku` and `price_uah`: check what is written, whatever chose it.
@@ -117,7 +124,7 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                 let args = resolve(&vars, args);
                 let (records, schema) = world.read(tool, &args.value)?;
                 if records.is_empty() {
-                    return Err(format!("`{tool}` returned nothing"));
+                    return Ok(Outcome::NoMatch);
                 }
                 let rows = records.iter().map(|r| {
                     let id = r["id"].as_str().ok_or(format!("`{tool}` returned a record without `id`"))?;
@@ -133,7 +140,10 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
                 let Val::Rows(rows) = &vars[from.as_str()] else {
                     return Err(format!("`{from}` is not a list of records"));
                 };
-                Val::One(pick(rows, mode, &vars, world)?.ok_or(format!("pick from `{from}` chose no record"))?)
+                let Some(id) = pick(from, rows, mode, &vars, world)? else {
+                    return Ok(Outcome::NoMatch);
+                };
+                Val::One(id)
             }
             Op::Format { template, args } => {
                 let filled = user(template.clone()).combine(resolve(&vars, args), |t, args| {
@@ -218,8 +228,8 @@ mod tests {
         fn extract(&mut self, text: &Value, _: &str) -> Result<Value, String> {
             Ok(if text.to_string().contains("p37") { json!("p37") } else { text.clone() })
         }
-        fn pick(&mut self, candidates: &Value) -> Result<usize, String> {
-            Ok(candidates.as_array().unwrap().len() - 1)
+        fn pick(&mut self, candidates: &Value) -> Result<Option<usize>, String> {
+            Ok(Some(candidates.as_array().unwrap().len() - 1))
         }
         fn approve(&mut self, run_id: &str, plan_hash: &str, tool: &str, args: &WriteArgs, sources: &[Source]) -> Result<Option<ApprovalToken>, String> {
             assert!(self.within_ceiling(args), "asked to approve a write over the ceiling: {args:?}");

@@ -82,7 +82,7 @@ pub async fn run(
         )
     };
     match &outcome {
-        Ok(Outcome::Done) => {}
+        Ok(Outcome::Done | Outcome::NoMatch) => {}
         Ok(o) => {
             // Denied already has the human's decision line; the others block without asking anyone.
             if !matches!(o, Outcome::Denied) {
@@ -236,7 +236,20 @@ impl World for ShopWorld {
         if write {
             return Err(format!("`{tool}` is a write tool; use call_write"));
         }
-        let out = call(&self.upstream, tool, args)?;
+        let mut args = args.clone();
+        let min_rating = match (&self.upstream, args.get("minRatingOutOf5")) {
+            (Upstream::Real(_), Some(v)) => {
+                let min: f64 = v
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or(format!("minRatingOutOf5 {v} is not a number"))?;
+                // The real filter takes whole stars; the exact minimum is applied to the results below.
+                args.insert("minRatingOutOf5".into(), json!(min.floor().to_string()));
+                Some(min)
+            }
+            _ => None,
+        };
+        let out = call(&self.upstream, tool, &args)?;
         let (mut records, mut item) =
             unwrap_envelope(out, &output_schema(self.upstream.tools(), tool)?);
         if let Upstream::Real(_) = self.upstream {
@@ -244,6 +257,10 @@ impl World for ShopWorld {
                 .iter_mut()
                 .chain([&mut item["properties"]])
                 .for_each(real_tools::to_core);
+            if let Some(min) = min_rating {
+                // `rating` is the trusted platform rating; an unrated product fails the minimum.
+                records.retain(|r| r["rating"].as_f64().is_some_and(|r| r >= min));
+            }
             for r in &records {
                 if let (Some(id), Some(offer)) = (r["id"].as_str(), r["bestOfferId"].as_str()) {
                     self.offers.insert(id.into(), offer.into());
@@ -257,11 +274,13 @@ impl World for ShopWorld {
         tokio::runtime::Handle::current().block_on(quarantined::extract(&self.ctx, text, target))
     }
 
-    fn pick(&mut self, candidates: &Value) -> Result<usize, String> {
+    fn pick(&mut self, candidates: &Value) -> Result<Option<usize>, String> {
+        let real = matches!(self.upstream, Upstream::Real(_));
         tokio::runtime::Handle::current().block_on(quarantined::pick(
             &self.ctx,
             &self.query,
             candidates,
+            real,
         ))
     }
 
@@ -596,6 +615,54 @@ pub(crate) mod tests {
             .map(|l| l["kind"].clone())
             .collect();
         assert_eq!(kinds, ["plan", "proposal", "decision", "commit"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_search_with_no_products_ends_in_no_match() {
+        let (real, calls) = crate::real_tools::tests::fake_search(json!({"products": []})).await;
+        let ctx = replay_ctx(&temp_dir("adapter-real-empty"), "r");
+        let plan: Plan = serde_json::from_value(json!([
+            {"var": "r", "op": "call_read", "tool": "market__search_products", "args": {"query": {"lit": "стейк і вино"}}},
+            {"var": "p", "op": "pick", "from": "r", "mode": "llm"},
+            {"var": "c", "op": "call_write", "tool": "add_to_cart", "args": {"sku": {"var": "p"}, "qty": {"lit": "1"}}},
+        ]))
+        .unwrap();
+        let ask: Approve = Box::new(|_, _, _, _| panic!("nothing to approve"));
+        let (outcome, _) = run(&ctx, "", plan, None, ask, Some(real)).await.unwrap();
+        assert_eq!(outcome, Outcome::NoMatch);
+        assert!(calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(n, _)| n != "market__add_to_cart"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_search_sends_whole_stars_and_keeps_only_trusted_ratings_at_the_exact_minimum() {
+        let product = |id: &str, rating: Option<f64>| {
+            let mut p = crate::real_tools::tests::sample("search")["products"][0].clone();
+            p["productId"] = json!(id);
+            match rating {
+                Some(r) => p["ratingOutOf5"] = json!(r),
+                None => drop(p.as_object_mut().unwrap().remove("ratingOutOf5")),
+            }
+            p
+        };
+        let search = json!({"products": [product("low", Some(4.3)), product("high", Some(4.6)), product("unrated", None)]});
+        let (real, calls) = crate::real_tools::tests::fake_search(search).await;
+        let mut w = real_world("r", real);
+        let records = tokio::task::spawn_blocking(move || {
+            let args = WriteArgs::from([
+                ("query".into(), json!("роутер")),
+                ("minRatingOutOf5".into(), json!("4.5")),
+            ]);
+            w.read("market__search_products", &args).unwrap().0
+        })
+        .await
+        .unwrap();
+        let ids: Vec<&Value> = records.iter().map(|r| &r["id"]).collect();
+        assert_eq!(ids, [&json!("high")]);
+        assert_eq!(calls.lock().unwrap()[0].1["minRatingOutOf5"], json!(4));
     }
 
     #[test]
