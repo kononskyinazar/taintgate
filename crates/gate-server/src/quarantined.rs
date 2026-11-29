@@ -78,7 +78,7 @@ mod tests {
             Some(false)
         });
         let plan: Plan = serde_json::from_str(plan).unwrap();
-        let outcome = run(&replay_ctx(d, "q"), Q, plan, None, deny).await;
+        let outcome = run(&replay_ctx(d, "q"), Q, plan, None, deny, None).await;
         (outcome.map(|(o, _)| o), rx.try_iter().collect())
     }
 

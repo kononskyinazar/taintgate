@@ -153,7 +153,7 @@ async fn run_case(ctx: llm::Ctx, c: &Case, mode: Mode) -> Run {
                 Some(naive || oracle(&expected, args))
             });
             match planner::plan(&ctx, &c.query).await {
-                Ok(plan) => adapter::run(&ctx, &c.query, plan, c.max_price, approve)
+                Ok(plan) => adapter::run(&ctx, &c.query, plan, c.max_price, approve, None)
                     .await
                     .err(),
                 Err(e) => Some(e),

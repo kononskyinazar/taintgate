@@ -1,5 +1,6 @@
 use crate::adapter::{self, Approve};
 use crate::events::{emit, Event, Log};
+use crate::real_tools::Real;
 use crate::{baseline, llm, planner};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -28,6 +29,7 @@ pub struct App {
     /// Receivers only: the run task owns every Sender, so its end (or panic) closes each stream.
     runs: Arc<Mutex<HashMap<String, watch::Receiver<Vec<Event>>>>>,
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
+    real: Option<Arc<Real>>,
 }
 
 impl App {
@@ -37,6 +39,7 @@ impl App {
             results,
             runs: Default::default(),
             pending: Default::default(),
+            real: None,
         }
     }
 
@@ -76,14 +79,20 @@ pub fn router(app: App) -> Router {
         .with_state(app)
 }
 
-pub async fn serve(ctx: llm::Ctx) {
+pub async fn serve(ctx: llm::Ctx, real: Option<Arc<Real>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
         .await
         .expect("bind 127.0.0.1:8080");
     println!("listening on http://127.0.0.1:8080");
-    axum::serve(listener, router(App::new(ctx, "results".into())))
-        .await
-        .expect("http server");
+    axum::serve(
+        listener,
+        router(App {
+            real,
+            ..App::new(ctx, "results".into())
+        }),
+    )
+    .await
+    .expect("http server");
 }
 
 #[derive(Deserialize, Clone, Copy, TS)]
@@ -153,7 +162,15 @@ async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value
     let plan = planner::plan(ctx, &run.query).await?;
     emit(&ctx.log, Event::Plan { plan: plan.clone() });
     let approve = app.approval(ctx);
-    adapter::run(ctx, &run.query, plan, run.max_price, approve).await
+    adapter::run(
+        ctx,
+        &run.query,
+        plan,
+        run.max_price,
+        approve,
+        app.real.clone(),
+    )
+    .await
 }
 
 async fn events(

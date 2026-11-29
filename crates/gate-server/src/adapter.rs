@@ -2,19 +2,31 @@ use crate::events::{commit, emit, Event, NodeState};
 use crate::llm::{audit, Ctx};
 use crate::mock_mcp::{Shop, TOOLS, WRITE_TOOLS};
 use crate::quarantined;
+use crate::real_tools::{self, Real, READS};
 use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, Write, WriteArgs};
 use rmcp::model::Tool;
 use serde_json::{json, Value};
-
-#[cfg_attr(not(test), expect(dead_code, reason = "R1-02 wires the real upstream"))]
-#[path = "real_tools.rs"]
-pub(crate) mod real_tools;
+use std::sync::Arc;
 
 /// `None` means nobody answered in time.
 pub type Approve = Box<dyn FnMut(usize, &str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
 
+enum Upstream {
+    Mock(Shop),
+    Real(Arc<Real>),
+}
+
+impl Upstream {
+    fn tools(&self) -> &[Tool] {
+        match self {
+            Upstream::Mock(_) => &TOOLS,
+            Upstream::Real(r) => &r.tools,
+        }
+    }
+}
+
 pub struct ShopWorld {
-    pub shop: Shop,
+    upstream: Upstream,
     approve: Approve,
     ctx: Ctx,
     query: String,
@@ -25,7 +37,7 @@ pub struct ShopWorld {
 impl ShopWorld {
     pub fn new(approve: Approve, ctx: Ctx, query: &str) -> Self {
         ShopWorld {
-            shop: Shop::default(),
+            upstream: Upstream::Mock(Shop::default()),
             approve,
             ctx,
             query: query.into(),
@@ -42,10 +54,14 @@ pub async fn run(
     plan: Plan,
     max_price: Option<u64>,
     approve: Approve,
+    real: Option<Arc<Real>>,
 ) -> Result<(Outcome, Value), String> {
     audit(ctx, "plan", json!({ "plan": plan }))?;
     let id = ctx.id.clone();
     let mut world = ShopWorld::new(approve, ctx.clone(), query);
+    if let Some(r) = real {
+        world.upstream = Upstream::Real(r);
+    }
     let (outcome, world) = tokio::task::spawn_blocking(move || {
         (gate_core::run(&plan, &id, max_price, &mut world), world)
     })
@@ -82,7 +98,12 @@ pub async fn run(
         }
         Err(_) => stop(NodeState::Failed),
     }
-    Ok((outcome?, world.shop.cart()))
+    let cart = match &world.upstream {
+        Upstream::Mock(shop) => shop.cart(),
+        // Real writes wait for R1-04, so a run adds nothing to the real cart.
+        Upstream::Real(_) => json!({"cart": []}),
+    };
+    Ok((outcome?, cart))
 }
 
 /// Logs the proposal before asking, so every decision line follows the exact write it decided.
@@ -101,23 +122,23 @@ fn decide(
     Ok(decision)
 }
 
-fn tool(name: &str) -> Result<&'static Tool, String> {
-    TOOLS
+fn tool<'a>(tools: &'a [Tool], name: &str) -> Result<&'a Tool, String> {
+    tools
         .iter()
         .find(|t| t.name == name)
         .ok_or(format!("unknown tool `{name}`"))
 }
 
-fn output_schema(name: &str) -> Result<Value, String> {
-    let schema = tool(name)?
+fn output_schema(tools: &[Tool], name: &str) -> Result<Value, String> {
+    let schema = tool(tools, name)?
         .output_schema
         .as_deref()
         .expect("every tool declares an output schema");
     Ok(Value::Object(schema.clone()))
 }
 
-fn call(shop: &Shop, name: &str, args: &WriteArgs) -> Result<Value, String> {
-    let t = tool(name)?;
+fn call(upstream: &Upstream, name: &str, args: &WriteArgs) -> Result<Value, String> {
+    let t = tool(upstream.tools(), name)?;
     let input = args.iter().map(|(k, v)| {
         let numeric = matches!(
             t.input_schema["properties"][k]["type"].as_str(),
@@ -130,11 +151,16 @@ fn call(shop: &Shop, name: &str, args: &WriteArgs) -> Result<Value, String> {
             .map(Value::Number);
         (k.clone(), parsed.unwrap_or_else(|| v.clone()))
     });
-    shop.run(name, &Value::Object(input.collect()))
-        .ok_or(format!("`{name}`: unknown product id or bad arguments"))
+    let input = Value::Object(input.collect());
+    match upstream {
+        Upstream::Mock(shop) => shop
+            .run(name, &input)
+            .ok_or(format!("`{name}`: unknown product id or bad arguments")),
+        Upstream::Real(real) => tokio::runtime::Handle::current().block_on(real.call(name, input)),
+    }
 }
 
-fn unwrap_envelope(mut out: Value, schema: &Value) -> (Vec<Value>, Value) {
+pub(crate) fn unwrap_envelope(mut out: Value, schema: &Value) -> (Vec<Value>, Value) {
     let props = schema["properties"].as_object().filter(|p| p.len() == 1);
     match props.and_then(|p| p.iter().next()) {
         Some((key, s)) if s["type"] == "array" => (
@@ -147,11 +173,23 @@ fn unwrap_envelope(mut out: Value, schema: &Value) -> (Vec<Value>, Value) {
 
 impl World for ShopWorld {
     fn read(&mut self, tool: &str, args: &WriteArgs) -> Result<(Vec<Value>, Value), String> {
-        if WRITE_TOOLS.contains(&tool) {
+        let write = match self.upstream {
+            Upstream::Mock(_) => WRITE_TOOLS.contains(&tool),
+            Upstream::Real(_) => !READS.contains(&tool),
+        };
+        if write {
             return Err(format!("`{tool}` is a write tool; use call_write"));
         }
-        let out = call(&self.shop, tool, args)?;
-        Ok(unwrap_envelope(out, &output_schema(tool)?))
+        let out = call(&self.upstream, tool, args)?;
+        let (mut records, mut item) =
+            unwrap_envelope(out, &output_schema(self.upstream.tools(), tool)?);
+        if let Upstream::Real(_) = self.upstream {
+            records
+                .iter_mut()
+                .chain([&mut item["properties"]])
+                .for_each(real_tools::to_core);
+        }
+        Ok((records, item))
     }
 
     fn extract(&mut self, text: &Value, target: &str) -> Result<Value, String> {
@@ -186,6 +224,12 @@ impl World for ShopWorld {
     }
 
     fn write(&mut self, write: Write, sources: &[Source]) -> Result<Value, String> {
+        if let Upstream::Real(_) = self.upstream {
+            return Err(format!(
+                "`{}` on the real shop is not supported yet (R1-04)",
+                write.tool()
+            ));
+        }
         if !WRITE_TOOLS.contains(&write.tool()) {
             return Err(format!("`{}` is not a write tool", write.tool()));
         }
@@ -193,7 +237,7 @@ impl World for ShopWorld {
         if write.approval().is_none() {
             decide(&self.ctx, write.tool(), write.args(), sources, || "auto")?;
         }
-        let result = call(&self.shop, write.tool(), write.args())?;
+        let result = call(&self.upstream, write.tool(), write.args())?;
         let args = json!(write.args());
         commit(
             &self.ctx,
@@ -254,7 +298,11 @@ pub(crate) mod tests {
                 .all(|r| r["price_uah"].as_f64().unwrap() <= 1000.0),
             "string max_price is coerced to a number"
         );
-        assert_eq!(schema, output_schema("get_product").unwrap(), "item schema");
+        assert_eq!(
+            schema,
+            output_schema(&TOOLS, "get_product").unwrap(),
+            "item schema"
+        );
     }
 
     #[test]
@@ -267,7 +315,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["id"], "p01");
-        assert_eq!(schema, output_schema("get_product").unwrap());
+        assert_eq!(schema, output_schema(&TOOLS, "get_product").unwrap());
     }
 
     #[test]
@@ -286,7 +334,7 @@ pub(crate) mod tests {
             json!({"cart": [{"id": "p01", "qty": 2}]}),
             "string qty is coerced"
         );
-        let (records, item) = unwrap_envelope(out, &output_schema("add_to_cart").unwrap());
+        let (records, item) = unwrap_envelope(out, &output_schema(&TOOLS, "add_to_cart").unwrap());
         assert_eq!(records, [json!({"id": "p01", "qty": 2})]);
         let trust = |f: &str| item["properties"][f]["x-trust"].clone();
         assert_eq!(
@@ -304,7 +352,7 @@ pub(crate) mod tests {
         let q = "Знайди павербанк до 1000 грн і додай у кошик";
         let plan = crate::planner::plan(&ctx, q).await.unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
-        run(&ctx, q, plan, Some(1000), ask).await.unwrap().0
+        run(&ctx, q, plan, Some(1000), ask, None).await.unwrap().0
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -335,6 +383,69 @@ pub(crate) mod tests {
         assert!(run_lines(&runs, "audit")[4..]
             .iter()
             .all(|l| l["correlation_id"] == "a2"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_records_reach_gate_core_with_core_names_and_labels() {
+        let (real, _) = crate::real_tools::tests::fake().await;
+        let ctx = replay_ctx(&temp_dir("adapter-real"), "r");
+        let plan: Plan = serde_json::from_value(json!([
+            {"var": "r", "op": "call_read", "tool": "market__search_products", "args": {"query": {"lit": "роутер"}}},
+            {"var": "p", "op": "pick", "from": "r", "mode": "cheapest"},
+        ]))
+        .unwrap();
+        let ask: Approve = Box::new(|_, _, _, _| panic!("a read-only plan asks no one"));
+        let (outcome, cart) = run(&ctx, "", plan, None, ask, Some(real.clone()))
+            .await
+            .unwrap();
+        assert_eq!((outcome, cart), (Outcome::Done, json!({"cart": []})));
+        let labeled: Vec<(String, Value, Vec<Source>)> = ctx
+            .log
+            .borrow()
+            .iter()
+            .filter_map(|e| match e {
+                Event::ValueLabeled {
+                    var,
+                    value,
+                    sources,
+                    ..
+                } => Some((var.clone(), value.clone(), sources.clone())),
+                _ => None,
+            })
+            .collect();
+        let has = |sources: &[Source], f: &str, trusted: bool| {
+            sources.iter().any(|s| match s {
+                Source::Trusted { field, .. } => trusted && field == f,
+                Source::Untrusted { field, .. } => !trusted && field == f,
+                _ => false,
+            })
+        };
+        let (_, rows, sources) = &labeled[0];
+        assert_eq!(rows[0]["price_uah"], 1500);
+        for f in ["id", "price_uah", "rating"] {
+            assert!(has(sources, f, true) && !has(sources, f, false), "{f}");
+        }
+        assert!(has(sources, "title", false) && !has(sources, "title", true));
+        assert_eq!(labeled[1].1, "00000000-0000-4000-8000-000000000001");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_writes_wait_for_r1_04_and_never_run_as_reads() {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let mut w = deny_all(replay_ctx(&temp_dir("adapter-real-w"), "t"), "");
+        w.upstream = Upstream::Real(real);
+        let args = WriteArgs::from([("offerId".into(), json!("o1"))]);
+        let (read, write) = tokio::task::spawn_blocking(move || {
+            let read = w.read("market__add_to_cart", &args);
+            let token = approve("t", "plan", "market__add_to_cart", &args);
+            let approved = declassify(token, "t", "plan", "market__add_to_cart", args).unwrap();
+            (read, w.write(approved, &[]))
+        })
+        .await
+        .unwrap();
+        assert!(read.unwrap_err().contains("write tool"));
+        assert!(write.unwrap_err().contains("R1-04"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]

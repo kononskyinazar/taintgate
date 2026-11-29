@@ -56,7 +56,6 @@ pub async fn login() -> Result<(), String> {
 }
 
 /// The current access token, refreshed first if it has expired.
-#[expect(dead_code, reason = "R1-02's upstream client calls it")]
 pub async fn access_token() -> Result<String, String> {
     let (token, saved_at) = load("token.json")?;
     if expired(&token, saved_at, unix_now()) {
@@ -66,7 +65,6 @@ pub async fn access_token() -> Result<String, String> {
 }
 
 /// Swaps the refresh token for a new access token; also the caller's move on a 401.
-#[expect(dead_code, reason = "R1-02's upstream client calls it")]
 pub async fn refresh() -> Result<String, String> {
     let (client, _) = load("client.json")?;
     let (old, _) = load("token.json")?;

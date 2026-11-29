@@ -1,5 +1,13 @@
-use rmcp::model::{object, Tool};
+use crate::oauth;
+use rmcp::model::{object, CallToolRequestParams, CallToolResult, Tool};
+use rmcp::service::{ClientInitializeError, RoleClient, RunningService};
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::ServiceExt;
 use serde_json::{json, Value};
+use tokio::sync::Mutex;
+
+const URL: &str = "https://ai.monoecom.tech/mcp";
 
 /// Every `bazar__*` tool edits the user's seller ads; `clear_cart` and the order tools stay out too.
 pub(crate) const ALLOWED: [&str; 7] = [
@@ -11,6 +19,98 @@ pub(crate) const ALLOWED: [&str; 7] = [
     "market__remove_from_cart",
     "market__create_checkout_link",
 ];
+
+/// Plan reads; every other allowed tool changes the cart (R1-04) or hands off checkout (R2-02).
+pub(crate) const READS: [&str; 3] = [
+    "market__search_products",
+    "market__get_product",
+    "market__get_cart",
+];
+
+/// gate-core's pick modes and `price()` read these mock names; renaming at the boundary keeps core shop-agnostic.
+const CORE_NAMES: [(&str, &str); 3] = [
+    ("productId", "id"),
+    ("priceUah", "price_uah"),
+    ("ratingOutOf5", "rating"),
+];
+
+/// Apply to each record and to its schema's `properties`, so a field keeps its `x-trust` label under the new name.
+pub(crate) fn to_core(fields: &mut Value) {
+    if let Some(m) = fields.as_object_mut() {
+        for (from, to) in CORE_NAMES {
+            if let Some(v) = m.remove(from) {
+                m.insert(to.into(), v);
+            }
+        }
+    }
+}
+
+type Conn = RunningService<RoleClient, ()>;
+
+pub struct Real {
+    pub(crate) tools: Vec<Tool>,
+    // ponytail: one connection, so runs' upstream calls queue; a pool if concurrent runs get slow.
+    conn: Mutex<Conn>,
+}
+
+async fn http(token: String) -> Result<Conn, Box<ClientInitializeError>> {
+    let config = StreamableHttpClientTransportConfig::with_uri(URL).auth_header(token);
+    let transport = StreamableHttpClientTransport::from_config(config);
+    ().serve(transport).await.map_err(Box::new)
+}
+
+impl Real {
+    pub async fn connect() -> Result<Real, String> {
+        let conn = match http(oauth::access_token().await?).await {
+            Err(e) if e.auth_challenge().is_some() => http(oauth::refresh().await?).await,
+            r => r,
+        };
+        Real::new(conn.map_err(|e| format!("connect {URL}: {e}"))?).await
+    }
+
+    async fn new(conn: Conn) -> Result<Real, String> {
+        let tools = conn
+            .list_all_tools()
+            .await
+            .map_err(|e| format!("tools/list: {e}"))?;
+        Ok(Real {
+            tools: allowed(tools),
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub async fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        if !ALLOWED.contains(&name) {
+            return Err(format!("`{name}` is not on the real-upstream allowlist"));
+        }
+        let params = CallToolRequestParams::new(name.to_string())
+            .with_arguments(args.as_object().cloned().unwrap_or_default());
+        let mut conn = self.conn.lock().await;
+        let r = match conn.call_tool(params.clone()).await {
+            Err(e) if e.is_authorization_required() => {
+                *conn = http(oauth::refresh().await?)
+                    .await
+                    .map_err(|e| format!("reconnect {URL}: {e}"))?;
+                conn.call_tool(params).await
+            }
+            r => r,
+        };
+        text_json(name, &r.map_err(|e| format!("`{name}`: {e}"))?)
+    }
+}
+
+/// The real tools answer with JSON in a text block, not `structuredContent`.
+fn text_json(name: &str, r: &CallToolResult) -> Result<Value, String> {
+    let text = r
+        .content
+        .iter()
+        .find_map(|c| c.as_text())
+        .map_or("", |t| t.text.as_str());
+    if r.is_error == Some(true) {
+        return Err(format!("`{name}`: {text}"));
+    }
+    serde_json::from_str(text).map_err(|e| format!("`{name}` returned non-JSON text: {e}"))
+}
 
 /// gate-core labels each top-level field as a whole, so `offers` and `lines` stay untrusted: they hold
 /// seller names and titles. Their item schemas still annotate per field, for a caller that unwraps them.
@@ -57,10 +157,113 @@ pub(crate) fn allowed(tools: Vec<Tool>) -> Vec<Tool> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::unwrap_envelope;
+pub(crate) mod tests {
     use super::*;
+    use crate::adapter::unwrap_envelope;
     use gate_core::{ApprovalToken, Labeled, Plan, Source, World, Write, WriteArgs};
+    use rmcp::model::{
+        CallToolResponse, ContentBlock, ListToolsResult, PaginatedRequestParams,
+        ServerCapabilities, ServerConfig,
+    };
+    use rmcp::service::RequestContext;
+    use rmcp::{ErrorData, RoleServer, ServerHandler};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Stands in for the connector: all 22 real tools, synthetic samples as JSON text, and a call counter.
+    struct Fake(Arc<AtomicUsize>);
+
+    impl ServerHandler for Fake {
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        }
+
+        async fn list_tools(
+            &self,
+            _: Option<PaginatedRequestParams>,
+            _: RequestContext<RoleServer>,
+        ) -> Result<ListToolsResult, ErrorData> {
+            Ok(ListToolsResult::with_all_items(real_tools()))
+        }
+
+        async fn call_tool(
+            &self,
+            req: CallToolRequestParams,
+            _: RequestContext<RoleServer>,
+        ) -> Result<CallToolResponse, ErrorData> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            let name = match req.name.as_ref() {
+                "market__search_products" => "search",
+                "market__get_product" => "get_product",
+                _ => "cart_one_line",
+            };
+            let text = ContentBlock::text(sample(name).to_string());
+            Ok(CallToolResult::success(vec![text]).into())
+        }
+    }
+
+    pub(crate) async fn fake() -> (Arc<Real>, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (server, client) = tokio::io::duplex(1 << 16);
+        let fake = Fake(calls.clone());
+        tokio::spawn(async move { fake.serve(server).await.unwrap().waiting().await });
+        let real = Real::new(().serve(client).await.unwrap()).await.unwrap();
+        (Arc::new(real), calls)
+    }
+
+    #[tokio::test]
+    async fn real_upstream_refuses_tools_off_the_allowlist_without_calling_it() {
+        let (real, calls) = fake().await;
+        let mut names: Vec<_> = real.tools.iter().map(|t| t.name.to_string()).collect();
+        names.sort();
+        let mut allowed = ALLOWED.map(String::from);
+        allowed.sort();
+        assert_eq!(names, allowed);
+        for t in real_tools() {
+            if !ALLOWED.contains(&t.name.as_ref()) {
+                let e = real.call(&t.name, json!({})).await.unwrap_err();
+                assert!(e.contains("allowlist"), "{e}");
+            }
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let out = real
+            .call("market__search_products", json!({"query": "роутер"}))
+            .await
+            .unwrap();
+        assert_eq!(out, sample("search"), "JSON parsed out of the text block");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn real_error_results_and_non_json_text_are_errors() {
+        let text = |t: &str| vec![ContentBlock::text(t)];
+        let err = text_json("t", &CallToolResult::error(text("cart changed"))).unwrap_err();
+        assert!(err.contains("cart changed"), "{err}");
+        assert!(text_json("t", &CallToolResult::success(text("<html>"))).is_err());
+    }
+
+    #[test]
+    fn core_names_move_values_and_their_trust_labels() {
+        let mut record = sample("search")["products"][0].clone();
+        let mut props = output_schema("market__search_products")["properties"]["products"]["items"]
+            ["properties"]
+            .clone();
+        to_core(&mut record);
+        to_core(&mut props);
+        assert_eq!(record["id"], "00000000-0000-4000-8000-000000000001");
+        assert_eq!(
+            (record["price_uah"].clone(), record["rating"].clone()),
+            (json!(1500), json!(4.5))
+        );
+        assert!(record.get("productId").is_none());
+        for f in ["id", "price_uah", "rating"] {
+            assert_eq!(props[f]["x-trust"], "trusted", "{f}");
+        }
+        assert!(
+            props.get("title").is_none(),
+            "title stays unlabeled, so untrusted"
+        );
+    }
 
     fn real_tools() -> Vec<Tool> {
         serde_json::from_str(include_str!("../../../fixtures/real/tools.json")).unwrap()

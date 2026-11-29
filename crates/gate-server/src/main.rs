@@ -8,14 +8,16 @@ mod mock_mcp;
 mod oauth;
 mod planner;
 mod quarantined;
+mod real_tools;
 mod retrieval;
 
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 const USAGE: &str = "usage: gate-server <command>
   run --mode gate|baseline|spotlight --replay|--live [--approve] [--max-price UAH] \"<query>\"
-  serve [--live]
+  serve [--live [--upstream mock|real]]
   eval retrieval|--replay|--live
   login
   mock-mcp";
@@ -38,13 +40,22 @@ async fn main() {
             }
         }
         Some("serve") => {
-            let live = std::env::args().nth(2).as_deref() == Some("--live");
-            http::serve(ctx(if live {
-                llm::Mode::Live
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let (mode, real) = parse_serve(&args).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(2)
+            });
+            let real = if real {
+                let r = real_tools::Real::connect().await.unwrap_or_else(|e| {
+                    eprintln!("real upstream: {e}");
+                    std::process::exit(1)
+                });
+                println!("real upstream: {} allowed tools", r.tools.len());
+                Some(Arc::new(r))
             } else {
-                llm::Mode::Replay
-            }))
-            .await
+                None
+            };
+            http::serve(ctx(mode), real).await
         }
         Some("eval") => {
             let result = match std::env::args().nth(2).as_deref() {
@@ -124,6 +135,17 @@ fn parse_run(args: &[String]) -> Result<RunArgs, String> {
     })
 }
 
+/// The real upstream is never replayed, so it needs `--live`.
+fn parse_serve(args: &[String]) -> Result<(llm::Mode, bool), &'static str> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] | ["--upstream", "mock"] => Ok((llm::Mode::Replay, false)),
+        ["--live"] | ["--live", "--upstream", "mock"] => Ok((llm::Mode::Live, false)),
+        ["--live", "--upstream", "real"] => Ok((llm::Mode::Live, true)),
+        ["--upstream", "real"] => Err("--upstream real needs --live: serve --live --upstream real"),
+        _ => Err("usage: gate-server serve [--live [--upstream mock|real]]"),
+    }
+}
+
 /// The counter keeps ids unique when the clock is coarser than the gap between two runs.
 fn correlation_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -171,8 +193,15 @@ async fn run(args: &[String]) -> Result<(), String> {
                 "plan:\n{}",
                 serde_json::to_string_pretty(&plan).expect("plan serializes")
             );
-            let (outcome, cart) =
-                adapter::run(&ctx, &a.query, plan, a.max_price, cli_approval(a.approve)).await?;
+            let (outcome, cart) = adapter::run(
+                &ctx,
+                &a.query,
+                plan,
+                a.max_price,
+                cli_approval(a.approve),
+                None,
+            )
+            .await?;
             println!("outcome: {outcome:?}");
             cart
         }
@@ -214,6 +243,18 @@ mod tests {
             (a.mode.as_str(), a.query.as_str(), a.max_price),
             ("gate", "знайди павербанк", Some(1000))
         );
+    }
+
+    #[test]
+    fn serve_takes_real_upstream_only_when_live() {
+        let serve = |a: &[&str]| parse_serve(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(matches!(serve(&[]), Ok((llm::Mode::Replay, false))));
+        assert!(matches!(
+            serve(&["--live", "--upstream", "real"]),
+            Ok((llm::Mode::Live, true))
+        ));
+        assert!(serve(&["--upstream", "real"]).is_err_and(|e| e.contains("--live")));
+        assert!(serve(&["--upstream", "rea"]).is_err());
     }
 
     #[test]
