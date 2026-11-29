@@ -69,8 +69,11 @@ test("a failed checkout shows an alert", async ({ page }) => {
 });
 
 test.describe("on a phone", () => {
-	// Coarse pointer without a phone-width viewport: at 390px the header already overflows to 473px (pre-existing), and the zoomed-out page misplaces taps.
-	test.use({ isMobile: true, hasTouch: true });
+	test.use({
+		viewport: { width: 390, height: 844 },
+		isMobile: true,
+		hasTouch: true,
+	});
 
 	test("the pay button opens the checkout link", async ({ page }) => {
 		await page.route("https://checkout.test/**", (r) =>

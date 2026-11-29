@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { RunEvent } from "@/wire/api";
 import fixture from "@/wire/fixtures/events.json";
 import { event } from "@/wire/schema";
-import { deriveRun, fieldOrigin, parseQty } from "./derive";
+import { deriveRun, fieldOrigin, parseQty, pickCoverage } from "./derive";
 
 const parse = (xs: unknown[]) => xs.map((e) => event.parse(e));
 const approved = parse(fixture.approved);
@@ -248,4 +248,82 @@ test("a record field is trusted only with a trusted label and no untrusted one",
 	expect(fieldOrigin(["User"], "p01", "id")).toBe("untrusted");
 	expect(fieldOrigin([trusted], "p01", "title")).toBe("untrusted");
 	expect(fieldOrigin([trusted, untrusted], "p01", "id")).toBe("untrusted");
+});
+
+test("a pick says what it covered: the rows it saw and the read's rating minimum", () => {
+	const min = { query: lit("роутер"), minRatingOutOf5: lit("4.5") };
+	expect(pickCoverage("cheapest", 24, {}, "p1")).toBe(
+		"найдешевший серед перших 24 результатів",
+	);
+	expect(pickCoverage("top_rated", 5, {}, "p1")).toBe(
+		"з найвищим рейтингом серед перших 5 результатів",
+	);
+	expect(pickCoverage("cheapest", 21, min, "p1")).toBe(
+		"найдешевший серед перших 21 результату з рейтингом від 4.5",
+	);
+	expect(pickCoverage({ exact_sku: lit("p08") }, 5, min, "p08")).toBe(
+		"товар з артикулом p08",
+	);
+	expect(pickCoverage("llm", 5, min, "p1")).toBe(
+		"ізольованою моделлю за текстом продавця, тому запис потребує вашого схвалення",
+	);
+});
+
+test("results are the rows the pick saw, with the picked id and its coverage", () => {
+	const run = deriveRun(approved);
+	expect(run.results?.rows.map((r) => r.id)).toEqual([
+		"p01",
+		"p04",
+		"p06",
+		"p02",
+		"p03",
+	]);
+	expect(run.results?.picked).toBe("p03");
+	expect(run.results?.coverage).toBe(pickCoverage("llm", 5, {}, "p03"));
+	expect(deriveRun(upTo(approved, "plan")).results).toBeUndefined();
+});
+
+test("real-shaped rows parse into results with photo, link and rating count", () => {
+	const row = {
+		id: "x1",
+		title: "Роутер",
+		price_uah: 1500,
+		priceIsFrom: true,
+		rating: 4.5,
+		ratingCount: 12,
+		photoUrl: "https://example.test/a.webp",
+		productUrl: "https://example.test/a",
+		bestOfferId: "o1",
+	};
+	const run = deriveRun([
+		{
+			type: "plan",
+			plan: [
+				{
+					var: "hits",
+					op: "call_read",
+					tool: "market__search_products",
+					args: { minRatingOutOf5: lit("4.5") },
+				},
+				{ var: "item", op: "pick", from: "hits", mode: "cheapest" },
+			],
+		},
+		{ type: "value_labeled", step: 0, var: "hits", value: [row], sources: [] },
+		{ type: "value_labeled", step: 1, var: "item", value: "x1", sources: [] },
+	]);
+	expect(run.results?.rows).toEqual([
+		{
+			id: "x1",
+			title: "Роутер",
+			price_uah: 1500,
+			priceIsFrom: true,
+			rating: 4.5,
+			ratingCount: 12,
+			photoUrl: "https://example.test/a.webp",
+			productUrl: "https://example.test/a",
+		},
+	]);
+	expect(run.results?.coverage).toBe(
+		"найдешевший серед перших 1 результату з рейтингом від 4.5",
+	);
 });

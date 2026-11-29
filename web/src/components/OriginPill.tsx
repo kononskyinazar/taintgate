@@ -3,7 +3,7 @@ import type { Source } from "@/gen/Source";
 
 export type Origin = "user" | "trusted" | "untrusted" | "approved";
 
-const label: Record<Origin, string> = {
+export const originLabel: Record<Origin, string> = {
 	user: "запит користувача",
 	trusted: "системне поле",
 	untrusted: "текст продавця",
@@ -37,7 +37,7 @@ export function OriginPill({
 }) {
 	return (
 		<span
-			title={label[origin]}
+			title={originLabel[origin]}
 			className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-xs ${tone[origin]}`}
 		>
 			{children}

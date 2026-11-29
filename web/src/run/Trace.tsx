@@ -1,43 +1,18 @@
 import { useState } from "react";
 import { OriginPill, originOf } from "@/components/OriginPill";
-import { Cart } from "./Cart";
-import { Chain } from "./Chain";
-import {
-	type BlockReason,
-	type Field,
-	fieldOrigin,
-	opName,
-	type Run,
-	summary,
-	type Telemetry,
-} from "./derive";
-
-const blockedCopy: Record<BlockReason, string> = {
-	denied: "Запис відхилено людиною.",
-	timeout:
-		"Запис не виконано: на запит схвалення ніхто не відповів за 10 хвилин.",
-	OverBudget: "Запис заблоковано: ціна перевищує ліміт запиту.",
-	OverQty: "Запис заблоковано: кількість перевищує ваш ліміт на один товар.",
-	RunId: "Запис відхилено: схвалення видано для іншого запуску.",
-	PlanHash: "Запис відхилено: план змінився після схвалення.",
-	Args: "Запис відхилено: аргументи змінилися після схвалення.",
-};
+import { type Field, fieldOrigin, opName, type Run, summary } from "./derive";
 
 export function Trace({
 	run,
 	selected,
-	real,
 }: {
 	run: Run;
 	selected: number | undefined;
-	real: boolean;
 }) {
 	const [lit, setLit] = useState<string>();
-	const { nodes, blocked, approval, cart, telemetry } = run;
+	const { nodes } = run;
 	const node = selected === undefined ? undefined : nodes[selected];
 	const values = nodes.flatMap((n) => (n.value ? [n.value] : []));
-	const asked =
-		blocked && approval?.step === blocked.step ? approval : undefined;
 
 	const target = (f: Pick<Field, "value" | "from">) => {
 		const rec = values.find((v) => v.products?.some((r) => r.id === f.value));
@@ -135,20 +110,22 @@ export function Trace({
 												className={ring(`ev-rec-${e.step}-${r.id}`)}
 											>
 												<p className="flex flex-wrap gap-1.5">
-													{(
-														["id", "title", "price_uah", "seller"] as const
-													).map((k) => (
-														<OriginPill
-															key={k}
-															origin={fieldOrigin(e.sources, r.id, k)}
-														>
-															{k === "price_uah" ? `${r[k]} грн` : r[k]}
-														</OriginPill>
-													))}
+													{(["id", "title", "price_uah", "seller"] as const)
+														.filter((k) => r[k] !== undefined)
+														.map((k) => (
+															<OriginPill
+																key={k}
+																origin={fieldOrigin(e.sources, r.id, k)}
+															>
+																{k === "price_uah" ? `${r[k]} грн` : r[k]}
+															</OriginPill>
+														))}
 												</p>
-												<p className="mt-1 max-w-[65ch] text-text-muted">
-													Опис продавця: {r.description}
-												</p>
+												{r.description && (
+													<p className="mt-1 max-w-[65ch] text-text-muted">
+														Опис продавця: {r.description}
+													</p>
+												)}
 											</li>
 										))}
 									</ul>
@@ -158,73 +135,6 @@ export function Trace({
 					</ol>
 				</section>
 			)}
-
-			{(blocked || cart || real) && (
-				<section aria-label="Кошик" className="grid gap-1.5">
-					<h3 className="text-sm">Кошик</h3>
-					{blocked && (
-						<p className="text-origin-untrusted-fg">
-							{blockedCopy[blocked.reason]}
-						</p>
-					)}
-					{asked && <Chain links={asked.chain} />}
-					<Cart real={real} mock={cart} />
-				</section>
-			)}
-
-			{telemetry.length > 0 && (
-				<section aria-label="Телеметрія" className="grid gap-1.5">
-					<h3 className="text-sm">Телеметрія</h3>
-					<table className="w-full text-left text-xs [&_td+td]:pl-3 [&_th+th]:pl-3">
-						<thead className="text-text-muted">
-							<tr>
-								<th className="font-normal">модель</th>
-								<th className="font-normal">роль</th>
-								<th className="text-right font-normal">токени</th>
-								<th className="text-right font-normal">$</th>
-								<th className="text-right font-normal">мс</th>
-							</tr>
-						</thead>
-						<tbody className="font-mono">
-							{telemetry.map((c) => (
-								<tr key={c.call}>
-									<td className="whitespace-nowrap">
-										{c.model.replace("claude-", "")}
-									</td>
-									<td>{c.role}</td>
-									<td className="text-right">
-										{c.input_tokens}/{c.output_tokens}
-									</td>
-									<td className="text-right">{usd(c.cost_usd)}</td>
-									<td className="text-right">{c.latency_ms}</td>
-								</tr>
-							))}
-						</tbody>
-						<tfoot className="border-t font-mono">
-							<tr>
-								<td colSpan={2} className="font-sans">
-									Разом
-								</td>
-								<td className="text-right">
-									{sum(telemetry, (c) => c.input_tokens)}/
-									{sum(telemetry, (c) => c.output_tokens)}
-								</td>
-								<td className="text-right">
-									{usd(sum(telemetry, (c) => c.cost_usd ?? 0))}
-								</td>
-								<td className="text-right">
-									{sum(telemetry, (c) => c.latency_ms)}
-								</td>
-							</tr>
-						</tfoot>
-					</table>
-				</section>
-			)}
 		</div>
 	);
 }
-
-const usd = (x: number | null) => (x === null ? "—" : x.toFixed(4));
-
-const sum = (calls: Telemetry[], k: (c: Telemetry) => number) =>
-	calls.reduce((n, c) => n + k(c), 0);

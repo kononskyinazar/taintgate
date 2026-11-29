@@ -6,6 +6,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { EvalPage } from "./eval/EvalPage";
 import { ApprovalDialog } from "./run/ApprovalDialog";
 import { PlanGraph } from "./run/PlanGraph";
+import { Results } from "./run/Results";
+import { RunSummary } from "./run/RunSummary";
 import { Trace } from "./run/Trace";
 import { RequestPanel } from "./shell/RequestPanel";
 import { UpstreamSwitch } from "./shell/UpstreamSwitch";
@@ -30,6 +32,7 @@ export default function App() {
 	});
 	const [runId, setRunId] = useState<string>();
 	const [selected, setSelected] = useState<number>();
+	const [details, setDetails] = useState(false);
 	const start = useMutation({
 		...startRun,
 		onSuccess: (id) => {
@@ -86,61 +89,69 @@ export default function App() {
 					/>
 				</section>
 				<section
-					aria-label="План"
-					className="panel grid min-h-96 grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
+					aria-label="Результати"
+					className="panel flex min-h-96 flex-col gap-4 overflow-auto p-4"
 				>
 					{alert && (
 						<p
 							role="alert"
-							className="m-3 mb-0 max-w-[70ch] rounded-md bg-origin-untrusted-bg px-3 py-2 text-origin-untrusted-fg text-sm"
+							className="max-w-[70ch] rounded-md bg-origin-untrusted-bg px-3 py-2 text-origin-untrusted-fg text-sm"
 						>
 							{alert}
 						</p>
 					)}
-					<div className="row-start-2 grid min-h-0">
-						{shown && run.plan ? (
-							<PlanGraph
-								nodes={run.nodes}
-								edges={run.edges}
-								selected={selected}
-								onSelect={setSelected}
-							/>
-						) : shown && run.state === "finished" ? (
-							<p className="place-self-center max-w-[60ch] px-6 text-center text-text-muted">
-								Цей режим не складає плану: агент викликав інструменти напряму.
-								Кошик і телеметрія праворуч.
+					{shown && run.results ? (
+						<Results results={run.results} />
+					) : shown && run.state !== "live" ? (
+						<p className="max-w-[60ch] text-text-muted">
+							{run.plan
+								? "Цей запуск не показав товарів. Кроки плану в «Деталях»."
+								: "Цей режим не складає плану: агент викликав інструменти напряму. Кошик і телеметрія праворуч."}
+						</p>
+					) : start.isPending ||
+						(shown && (stream === "open" || stream === "lost")) ? (
+						<div
+							aria-busy="true"
+							className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3"
+						>
+							<span className="sr-only">Агент шукає товари.</span>
+							{[0, 1, 2].map((i) => (
+								<Skeleton key={i} className="h-40 rounded-lg" />
+							))}
+						</div>
+					) : (
+						!runId && (
+							<p className="text-text-muted">
+								Ще немає запусків. Напишіть запит ліворуч.
 							</p>
-						) : start.isPending ||
-							(shown &&
-								run.state === "live" &&
-								(stream === "open" || stream === "lost")) ? (
-							<div
-								aria-busy="true"
-								className="flex flex-col items-center justify-center gap-10 p-6"
-							>
-								<span className="sr-only">Агент складає план.</span>
-								{[0, 1, 2].map((i) => (
-									<Skeleton key={i} className="h-20 w-60 rounded-lg" />
-								))}
-							</div>
-						) : (
-							!runId && (
-								<p className="place-self-center px-6 text-center text-text-muted">
-									Ще немає запусків. Напишіть запит ліворуч.
-								</p>
-							)
-						)}
-					</div>
+						)
+					)}
+					<details
+						className="mt-auto border-t pt-3"
+						onToggle={(e) => setDetails(e.currentTarget.open)}
+					>
+						<summary className="cursor-pointer text-sm">Деталі</summary>
+						<div className="mt-3 grid gap-4">
+							{/* React Flow fits the view on mount; mounted while closed, it fits a zero-size box. */}
+							{details && shown && run.plan && (
+								<section aria-label="План" className="h-[28rem]">
+									<PlanGraph
+										nodes={run.nodes}
+										edges={run.edges}
+										selected={selected}
+										onSelect={setSelected}
+									/>
+								</section>
+							)}
+							<Trace run={run} selected={selected} />
+						</div>
+					</details>
 				</section>
 				<section
-					aria-label="Трасування"
+					aria-label="Підсумок"
 					className="panel min-h-48 overflow-auto p-4"
 				>
-					<Trace
-						run={run}
-						selected={selected}
-						real={draft.upstream === "real"}
-					/>
+					<RunSummary run={run} real={draft.upstream === "real"} />
 				</section>
 			</TabsContent>
 

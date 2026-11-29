@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type Origin, originOf } from "@/components/OriginPill";
 import type { Arg } from "@/gen/Arg";
+import type { PickMode } from "@/gen/PickMode";
 import type { Source } from "@/gen/Source";
 import type { Step } from "@/gen/Step";
 import type { JsonValue } from "@/gen/serde_json/JsonValue";
@@ -10,8 +11,13 @@ const product = z.object({
 	id: z.string(),
 	title: z.string(),
 	price_uah: z.number(),
-	description: z.string(),
-	seller: z.string(),
+	description: z.string().optional(),
+	seller: z.string().optional(),
+	priceIsFrom: z.boolean().nullish(),
+	rating: z.number().nullish(),
+	ratingCount: z.number().nullish(),
+	photoUrl: z.string().nullish(),
+	productUrl: z.string().nullish(),
 });
 const telemetryLine = z.object({
 	model: z.string(),
@@ -36,7 +42,7 @@ export function parseQty(raw?: string | number) {
 	return Number.isSafeInteger(n) && n >= 1 && exact ? n : undefined;
 }
 
-type Product = z.infer<typeof product>;
+export type Product = z.infer<typeof product>;
 export type Telemetry = z.infer<typeof telemetryLine> & { call: number };
 type Labeled = {
 	step: number;
@@ -117,6 +123,24 @@ export const fieldOrigin = (sources: Source[], id: string, field: string) =>
 	)
 		? "trusted"
 		: "untrusted";
+
+const results = { one: "результату", other: "результатів" };
+export function pickCoverage(
+	mode: PickMode,
+	seen: number,
+	readArgs: Record<string, Arg>,
+	sku: string,
+) {
+	if (mode === "llm")
+		return "ізольованою моделлю за текстом продавця, тому запис потребує вашого схвалення";
+	if (typeof mode === "object") return `товар з артикулом ${sku}`;
+	const min = readArgs.minRatingOutOf5;
+	return [
+		mode === "cheapest" ? "найдешевший" : "з найвищим рейтингом",
+		`серед перших ${seen} ${many.select(seen) === "one" ? results.one : results.other}`,
+		...(min && "lit" in min ? [`з рейтингом від ${min.lit}`] : []),
+	].join(" ");
+}
 
 export const opName = {
 	call_read: "читання",
@@ -319,6 +343,30 @@ export function deriveRun(events: RunEvent[]) {
 		];
 	}
 
+	const pickAt = steps.findLastIndex((s) => s.op === "pick");
+	const pick = steps[pickAt];
+	const from =
+		pick?.op === "pick"
+			? producer(steps, pickAt, pick.from)
+			: values.findLastIndex((v) => v?.products);
+	const seen = values[from]?.products;
+	const read = steps[from];
+	const picked = values[pickAt]?.value;
+	const results = seen && {
+		rows: seen,
+		sources: values[from].sources,
+		picked: typeof picked === "string" ? picked : undefined,
+		coverage:
+			pick?.op === "pick" && typeof picked === "string"
+				? pickCoverage(
+						pick.mode,
+						seen.length,
+						read?.op === "call_read" ? read.args : {},
+						picked,
+					)
+				: undefined,
+	};
+
 	const approval: Approval | undefined = asked && {
 		...asked,
 		item: products.find((p) => p.id === asked?.args.sku),
@@ -329,6 +377,7 @@ export function deriveRun(events: RunEvent[]) {
 		plan,
 		nodes,
 		edges,
+		results,
 		approval,
 		blocked,
 		cart: cart?.map((c) => ({

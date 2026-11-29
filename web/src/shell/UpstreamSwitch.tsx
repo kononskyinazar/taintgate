@@ -24,7 +24,7 @@ export function UpstreamSwitch({
 				role="radiogroup"
 				aria-label="Магазин"
 				aria-describedby={real ? undefined : "upstream-hint"}
-				className="inline-flex h-8 items-center rounded-md border bg-canvas p-0.5"
+				className="inline-flex min-h-8 rounded-md border bg-canvas p-0.5"
 			>
 				{shops.map((s) => {
 					const disabled = s.value === "real" && !real;
@@ -32,7 +32,7 @@ export function UpstreamSwitch({
 						<label
 							key={s.value}
 							title={disabled ? howTo : undefined}
-							className="relative flex h-full cursor-pointer items-center whitespace-nowrap rounded-sm border border-transparent px-3 text-sm text-text-muted has-checked:border-border has-checked:bg-surface has-checked:text-text has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-origin-user"
+							className="relative flex cursor-pointer items-center rounded-sm border border-transparent px-3 py-1 text-balance text-sm leading-tight text-text-muted has-checked:border-border has-checked:bg-surface has-checked:text-text has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-origin-user"
 						>
 							<input
 								type="radio"
@@ -58,7 +58,7 @@ export function UpstreamSwitch({
 				<p id="upstream-hint" className="text-text-muted text-xs">
 					Щоб увімкнути справжній магазин:{" "}
 					<code className="font-mono">gate-server login</code>, потім{" "}
-					<code className="font-mono">
+					<code className="font-mono wrap-anywhere">
 						cargo run -p gate-server -- serve --live --upstream real
 					</code>
 					.
