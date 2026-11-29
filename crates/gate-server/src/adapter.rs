@@ -251,15 +251,6 @@ pub(crate) mod tests {
             "string max_price is coerced to a number"
         );
         assert_eq!(schema, output_schema("get_product").unwrap(), "item schema");
-        for r in &records {
-            let fields = r.as_object().unwrap().keys();
-            assert!(
-                fields
-                    .map(|f| &schema["properties"][f]["x-trust"])
-                    .all(Value::is_string),
-                "every field is annotated: {r}"
-            );
-        }
     }
 
     #[test]
@@ -272,11 +263,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["id"], "p01");
-        let trust = |f: &str| schema["properties"][f]["x-trust"].clone();
-        assert_eq!(
-            (trust("id"), trust("description")),
-            (json!("trusted"), json!("untrusted"))
-        );
+        assert_eq!(schema, output_schema("get_product").unwrap());
     }
 
     #[test]

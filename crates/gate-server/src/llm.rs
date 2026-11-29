@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -105,14 +106,11 @@ pub fn closed(props: Value) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn charge(spent: &mut f64, usd: Option<f64>) -> Result<(), String> {
-    let Some(usd) = usd else {
-        // Spend that cannot be priced cannot be capped, so it closes the budget for the process.
-        *spent = f64::INFINITY;
+fn budget(spent: f64) -> Result<(), String> {
+    if spent.is_infinite() {
         return Err("unpriced model: live spend cannot be capped".into());
-    };
-    *spent += usd;
-    if *spent > LIVE_BUDGET_USD {
+    }
+    if spent > LIVE_BUDGET_USD {
         return Err(format!(
             "live budget ${LIVE_BUDGET_USD:.2} passed: spent ${spent:.4} this process"
         ));
@@ -216,7 +214,9 @@ fn replay(dir: &Path, body: &Value) -> Result<Result<Cassette, String>, String> 
 
 fn write_cassette(dir: &Path, c: &Cassette) -> Result<(), String> {
     let path = dir.join(format!("{}.json", cassette_key(&c.request)));
-    let tmp = path.with_extension("json.tmp");
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             std::fs::write(
@@ -224,11 +224,13 @@ fn write_cassette(dir: &Path, c: &Cassette) -> Result<(), String> {
                 serde_json::to_string_pretty(c).expect("json serializes"),
             )
         })
+        // Linking never overwrites: AlreadyExists means a concurrent call recorded the same key first.
         .and_then(|_| {
-            if path.exists() {
-                std::fs::remove_file(&tmp)
-            } else {
-                std::fs::rename(&tmp, &path)
+            let linked = std::fs::hard_link(&tmp, &path);
+            let removed = std::fs::remove_file(&tmp);
+            match linked {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+                _ => removed,
             }
         })
         .map_err(|e| format!("{}: {e}", path.display()))
@@ -239,33 +241,42 @@ async fn record(dir: &Path, body: &Value) -> (Result<Value, String>, u64, u32) {
         Ok(k) => k,
         Err(e) => return (Err(e), 0, 0),
     };
-    // Past the cap, `serve --live` keeps serving but posts nothing more.
-    if let Err(e) = charge(
-        &mut LIVE_SPENT.lock().expect("budget lock is never poisoned"),
-        Some(0.0),
-    ) {
-        return (Err(e), 0, 0);
-    }
     let start = Instant::now();
     let (response, retries) = post(&key, body).await;
     let latency_ms = start.elapsed().as_millis() as u64;
     let result = response.and_then(|response| {
-        let (input, output) = tokens(&response);
-        let model = body["model"].as_str().expect("caller sets model");
-        charge(
-            &mut LIVE_SPENT.lock().expect("budget lock is never poisoned"),
-            cost(model, input, output),
-        )?;
-        let c = Cassette {
-            request: body.clone(),
+        keep(
+            dir,
+            body,
             response,
             latency_ms,
             retries,
-        };
-        write_cassette(dir, &c)?;
-        Ok(c.response)
+            &mut LIVE_SPENT.lock().expect("budget lock is never poisoned"),
+        )
     });
     (result, latency_ms, retries)
+}
+
+fn keep(
+    dir: &Path,
+    body: &Value,
+    response: Value,
+    latency_ms: u64,
+    retries: u32,
+    spent: &mut f64,
+) -> Result<Value, String> {
+    let (input, output) = tokens(&response);
+    let model = body["model"].as_str().expect("caller sets model");
+    // Spend that cannot be priced cannot be capped, so it closes the budget for the process.
+    *spent += cost(model, input, output).unwrap_or(f64::INFINITY);
+    let c = Cassette {
+        request: body.clone(),
+        response,
+        latency_ms,
+        retries,
+    };
+    write_cassette(dir, &c)?;
+    Ok(c.response)
 }
 
 fn api_key() -> Result<String, String> {
@@ -288,6 +299,10 @@ async fn post(key: &str, body: &Value) -> (Result<Value, String>, u32) {
     let model = &body["model"];
     let mut retries = 0;
     loop {
+        // Past the cap, `serve --live` keeps serving but posts nothing more.
+        if let Err(e) = budget(live_spent()) {
+            return (Err(e), retries);
+        }
         let (transient, err) = match CLIENT
             .post("https://api.anthropic.com/v1/messages")
             .header("x-api-key", key)
@@ -323,7 +338,6 @@ async fn post(key: &str, body: &Value) -> (Result<Value, String>, u32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -471,13 +485,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn charge_accumulates_under_the_cap_and_refuses_past_it_or_unpriced() {
+    fn a_paid_response_that_crosses_the_cap_is_kept_and_the_next_call_refused() {
+        let dir = temp_dir("cross");
+        let resp = json!({"usage": {"input_tokens": 1_000_000, "output_tokens": 0}});
+        let mut spent = LIVE_BUDGET_USD - 0.01;
+        assert_eq!(
+            keep(&dir, &body(), resp.clone(), 0, 0, &mut spent).unwrap(),
+            resp
+        );
+        assert_eq!(replay(&dir, &body()).unwrap().unwrap().response, resp);
+        assert!(budget(spent).is_err(), "next call refused");
+
+        let mut b = body();
+        b["model"] = json!("claude-unknown");
         let mut spent = 0.0;
-        charge(&mut spent, Some(1.0)).unwrap();
-        charge(&mut spent, Some(LIVE_BUDGET_USD - 1.0)).unwrap();
-        assert_eq!(spent, LIVE_BUDGET_USD, "exactly the cap has not passed it");
-        assert!(charge(&mut spent, Some(0.01)).is_err(), "passing the cap");
-        assert!(charge(&mut 0.0, None).is_err(), "unpriced cannot be capped");
+        assert_eq!(
+            keep(&dir, &b, resp.clone(), 0, 0, &mut spent).unwrap(),
+            resp
+        );
+        assert!(budget(spent).is_err(), "unpriced closes the budget");
+        budget(LIVE_BUDGET_USD).expect("exactly the cap has not passed it");
     }
 
     #[tokio::test(flavor = "current_thread")]

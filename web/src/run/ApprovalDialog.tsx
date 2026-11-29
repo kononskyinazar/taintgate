@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { decide, StaleApproval } from "@/wire/api";
 import { Chain } from "./Chain";
-import type { Approval } from "./derive";
+import { type Approval, parseQty } from "./derive";
 
 const stripe: Record<Origin, string> = {
 	user: "border-t-origin-user",
@@ -30,8 +30,7 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 	const unconfirmed = mine && mutation.isError && !stale;
 	const sent = mine && !mutation.isError;
 	const open = approval.pending || stale || (mine && mutation.isPending);
-	const n = Number(args.qty);
-	const qty = Number.isInteger(n) && n > 0 ? n : undefined;
+	const qty = parseQty(args.qty);
 	const badQty = args.qty !== undefined && qty === undefined;
 	const answer = (decision: "approve" | "deny") =>
 		!sent && mutation.mutate({ id, decision });
@@ -103,7 +102,7 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 							{badQty
 								? `Кількість «${args.qty}» не є цілим додатним числом, тому цей запис дозволити не можна.`
 								: qty === undefined
-									? "Кількість не вказано: магазин відхилить такий запис, і кошик не зміниться."
+									? "Кількість не вказано, тому цей запис дозволити не можна."
 									: `+${qty} × ${item?.title ?? args.sku}${item ? `, ${item.price_uah * qty} грн` : ""}`}
 						</p>
 
@@ -118,7 +117,7 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 								Відхилити
 							</AlertDialogCancel>
 							<AlertDialogAction
-								disabled={sent || badQty}
+								disabled={sent || qty === undefined}
 								onClick={() => answer("approve")}
 							>
 								Дозволити запис у кошик

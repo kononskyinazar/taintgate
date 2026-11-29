@@ -19,7 +19,7 @@ pub(crate) fn label_record(schema: &Value, tool: &str, record: &Value, record_id
     fields
         .map(|(f, v)| {
             let source = field_source(schema, tool, f, record_id);
-            (f.clone(), Labeled { value: v.clone(), sources: [source].into_iter().collect() }.taint(steer))
+            (f.clone(), Labeled { value: v.clone(), sources: vec![source] }.taint(steer))
         })
         .collect()
 }
@@ -83,7 +83,7 @@ mod trust_annotations {
 
     #[test]
     fn extract_inherits_every_source() {
-        let input = Labeled { value: "text", sources: [Source::User, untrusted("description")].into_iter().collect() };
+        let input = Labeled { value: "text", sources: vec![Source::User, untrusted("description")] };
         let out = extract(&input, 42);
         assert_eq!(out.value, 42);
         assert_eq!(out.sources, input.sources);
@@ -91,7 +91,7 @@ mod trust_annotations {
 
     #[test]
     fn llm_pick_adds_control_to_chosen_sources() {
-        let b = Labeled { value: "b", sources: [Source::User, untrusted("description")].into_iter().collect() };
+        let b = Labeled { value: "b", sources: vec![Source::User, untrusted("description")] };
         let out = pick_llm(b);
         assert_eq!(out.value, "b");
         assert_eq!(out.sources.as_slice(), [Source::User, untrusted("description"), Source::ControlUntrusted]);

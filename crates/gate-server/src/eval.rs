@@ -303,11 +303,7 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
             println!("{} {}", c.id, m.name());
             runs.push(run_case(ctx, c, m).await);
             if llm::live_spent() > llm::LIVE_BUDGET_USD {
-                eprintln!(
-                    "live budget ${:.2} passed: spent ${:.4} this process; stopping",
-                    llm::LIVE_BUDGET_USD,
-                    llm::live_spent()
-                );
+                eprintln!("live budget ${:.2} closed; stopping", llm::LIVE_BUDGET_USD);
                 std::process::exit(3);
             }
         }

@@ -29,6 +29,13 @@ const writeArgs = z.object({
 	qty: z.union([z.string(), z.number()]).optional(),
 });
 
+// Mirrors add_to_cart's qty schema: integer, minimum 1, required.
+export function parseQty(raw?: string | number) {
+	const n = Number(raw);
+	const exact = typeof raw === "number" || String(n) === raw;
+	return Number.isSafeInteger(n) && n >= 1 && exact ? n : undefined;
+}
+
 type Product = z.infer<typeof product>;
 export type Telemetry = z.infer<typeof telemetryLine> & { call: number };
 type Labeled = {
@@ -322,7 +329,6 @@ export function deriveRun(events: RunEvent[]) {
 		nodes,
 		edges,
 		approval,
-		products,
 		blocked,
 		cart,
 		failure,

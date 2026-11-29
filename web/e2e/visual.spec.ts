@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { askSellerQuestion, decideElsewhereFirst, openEval } from "./helpers";
 
-test.skip(!process.env.VISUAL, "screenshot matrix; run with VISUAL=1");
+test.skip(process.env.VISUAL !== "1", "screenshot matrix; run with VISUAL=1");
 
 const hang = () => new Promise<never>(() => {});
 

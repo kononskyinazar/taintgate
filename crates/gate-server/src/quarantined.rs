@@ -102,11 +102,15 @@ mod tests {
             b["output_config"]["format"]["schema"]["properties"]["value"],
             json!({"type": "number"})
         );
-        assert!(b["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("`number`"));
-        assert!(pick_body(Q, &json!([])).get("tools").is_none());
+        let content = |b: &Value| b["messages"][0]["content"].as_str().unwrap().to_string();
+        assert!(content(&b).contains("`number`"));
+        assert!(
+            content(&b).ends_with(r#"<data>"ціна 349 грн"</data>"#),
+            "{b}"
+        );
+        let p = pick_body(Q, &json!(["p01"]));
+        assert!(content(&p).ends_with(r#"<data>["p01"]</data>"#), "{p}");
+        assert!(p.get("tools").is_none());
         assert!(extract_body(&json!("x"), "email").is_err());
     }
 

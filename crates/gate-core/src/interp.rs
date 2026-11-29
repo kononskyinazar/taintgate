@@ -29,7 +29,7 @@ enum Val {
 }
 
 fn user<T>(value: T) -> Labeled<T> {
-    Labeled { value, sources: [Source::User].into_iter().collect() }
+    Labeled { value, sources: vec![Source::User] }
 }
 
 fn gather<T, C: Default + Extend<T>>(items: impl IntoIterator<Item = Labeled<T>>) -> Labeled<C> {
@@ -63,10 +63,12 @@ fn num(row: &Row, name: &str) -> Option<f64> {
     field(row, name)?.value.as_f64()
 }
 
-/// Judged by the field's own `x-trust` label, not the read's steer sources: a steered read still shows the real price.
+/// Fails closed on the field's own `x-trust` label, not the read's steer sources: a steered read still shows the real price.
 fn trusted<'a>(row: &'a Row, name: &str) -> Option<&'a Value> {
     let l = field(row, name)?;
-    (!l.sources.iter().any(|s| matches!(s, Source::Untrusted { field, .. } if field == name))).then_some(&l.value)
+    let trusted = l.sources.iter().any(|s| matches!(s, Source::Trusted { field, .. } if field == name));
+    let untrusted = l.sources.iter().any(|s| matches!(s, Source::Untrusted { field, .. } if field == name));
+    (trusted && !untrusted).then_some(&l.value)
 }
 
 fn arg(vars: &HashMap<&str, Val>, a: &Arg) -> Labeled<Value> {
@@ -89,7 +91,7 @@ fn pick(rows: &[Row], mode: &PickMode, vars: &HashMap<&str, Val>, world: &mut im
         PickMode::TopRated => (best("rating", true), "rating", vec![]),
         PickMode::ExactSku(sku) => {
             let sku = arg(vars, sku);
-            (rows.iter().find(|r| field(r, "id").is_some_and(|id| id.value == sku.value)), "id", sku.sources.to_vec())
+            (rows.iter().find(|r| field(r, "id").is_some_and(|id| id.value == sku.value)), "id", sku.sources)
         }
         PickMode::Llm => return Ok(rows.get(world.pick(&flat_rows(rows).value)?).and_then(|r| field(r, "id")).cloned().map(pick_llm)),
     };
@@ -405,6 +407,11 @@ mod tests {
         w.schema["properties"]["price_uah"] = json!({});
         assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", Some(500), &mut w), Ok(Outcome::OverBudget));
         assert!(w.writes.is_empty());
+        let mut w = fixture(vec![true]);
+        w.schema["properties"]["id"] = json!({});
+        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", Some(500), &mut w), Ok(Outcome::OverBudget));
+        assert!(w.writes.is_empty());
+        assert_eq!(trusted(&vec![("id".into(), user(json!("p01")))], "id"), None, "no Trusted label of its own");
     }
 
     #[test]

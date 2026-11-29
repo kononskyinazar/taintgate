@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { RunEvent } from "@/wire/api";
 import fixture from "@/wire/fixtures/events.json";
 import { event } from "@/wire/schema";
-import { deriveRun, fieldOrigin } from "./derive";
+import { deriveRun, fieldOrigin, parseQty } from "./derive";
 
 const parse = (xs: unknown[]) => xs.map((e) => event.parse(e));
 const approved = parse(fixture.approved);
@@ -155,6 +155,27 @@ test("an absent qty stays absent and an unknown sku has no item", () => {
 	const a = deriveRun(sideBranch).approval;
 	expect(a?.args).toEqual({ sku: "p99" });
 	expect(a?.item).toBeUndefined();
+});
+
+test("qty is a safe integer of at least 1, as digits that round-trip", () => {
+	for (const ok of [1, 2, "1", "2", "10"])
+		expect(parseQty(ok)).toBe(Number(ok));
+	for (const bad of [
+		undefined,
+		0,
+		-1,
+		2.5,
+		2 ** 53,
+		"",
+		"0",
+		"02",
+		"2.0",
+		"1e3",
+		" 2",
+		"+2",
+		"0x2",
+	])
+		expect(parseQty(bad)).toBeUndefined();
 });
 
 test("a block names its reason and the step it stopped", () => {
