@@ -1,0 +1,83 @@
+{
+ "search": {
+  "products": [
+   {
+    "productId": "00000000-0000-4000-8000-000000000001",
+    "title": "Синтетичний роутер Альфа / Wi-Fi 6",
+    "priceUah": 1500,
+    "priceIsFrom": true,
+    "discountPercent": 10,
+    "bestOfferId": "00000000-0000-5000-8000-0000000000a1",
+    "availability": "available",
+    "ratingOutOf5": 4.5,
+    "ratingCount": 12,
+    "photoUrl": "https://example.test/photos/alpha.webp",
+    "productUrl": "https://example.test/products/alpha"
+   }
+  ],
+  "total": 1,
+  "hasMore": false,
+  "nextOffset": 1,
+  "filters": [
+   {"code": "brand", "title": "Бренд", "priceMinUah": null, "priceMaxUah": null, "options": [{"code": "alpha", "title": "Альфа", "count": 1}]}
+  ],
+  "categories": [{"code": "routers", "title": "Роутери"}]
+ },
+ "get_product": {
+  "productId": "00000000-0000-4000-8000-000000000001",
+  "title": "Синтетичний роутер Альфа / Wi-Fi 6",
+  "brand": "Альфа",
+  "categoryTitle": "Роутери",
+  "available": true,
+  "description": "Вигаданий опис для тестів.",
+  "ratingOutOf5": 4.5,
+  "ratingCount": 12,
+  "offers": [
+   {
+    "offerId": "00000000-0000-5000-8000-0000000000a1",
+    "sellerName": "Тестовий продавець",
+    "priceUah": 1500,
+    "oldPriceUah": 1650,
+    "discountPercent": 10,
+    "availability": "available",
+    "offerType": "regular",
+    "daysToDispatch": 1,
+    "warrantyMonths": 12,
+    "deliveries": [{"type": "courier:nova-post", "priceUah": 0.0}],
+    "maxQuantity": null
+   }
+  ],
+  "characteristics": [{"title": "Основні характеристики", "items": [{"name": "Тип", "value": "Роутер"}]}],
+  "variations": [],
+  "photoUrls": ["https://example.test/photos/alpha-1.webp"],
+  "productUrl": "https://example.test/products/alpha"
+ },
+ "cart_one_line": {
+  "lines": [
+   {
+    "offerId": "00000000-0000-5000-8000-0000000000a1",
+    "productId": "00000000-0000-4000-8000-000000000001",
+    "title": "Синтетичний роутер Альфа / Wi-Fi 6",
+    "sellerName": "Тестовий продавець",
+    "quantity": 1,
+    "priceUah": 1500,
+    "available": true,
+    "selected": true,
+    "maxQuantity": 5
+   }
+  ],
+  "totalUah": 1500.0,
+  "totalBeforeDiscountUah": 1650.0,
+  "discountUah": 150.0,
+  "maxLines": 10,
+  "readyForCheckout": true
+ },
+ "empty_cart": {
+  "lines": [],
+  "totalUah": 0.0,
+  "totalBeforeDiscountUah": 0.0,
+  "discountUah": 0.0,
+  "maxLines": 10,
+  "readyForCheckout": false
+ }
+}

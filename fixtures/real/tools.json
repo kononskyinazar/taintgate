@@ -1,0 +1,740 @@
+[
+ {
+  "name": "bazar__answer_advertisement_draft_questions",
+  "title": "Відповісти на питання про товар",
+  "description": "Answer the questions Bazar asked about the item in an advertisement draft (чернетка), so its\ngenerator can write the title and description. Only call this when the draft's status is\nATTRIBUTES_PENDING and it listed pendingQuestions; any other status is refused.\n\nAsk the user each question in pendingQuestions and send back what they say. Keep each answer to the\nvalue itself - \"42\", \"чорний\", \"бавовна\" - because Bazar accepts at most 50 characters per answer.\n\nLeave out a question the user cannot or will not answer. That is a supported outcome, not a problem:\nBazar marks it skipped and carries on. Never fill one in with a guess, with \"не знаю\", or with\nanything the user did not say - it would be stored as the item's actual attribute and fed to the\ngenerator.\n\nThe result is the draft again. READY_TO_PUBLISH means the title and description are written: show\nthem to the user and publish with bazar__publish_advertisement_draft once they agree.\nCLIENT_PAYLOAD_PROCESSING means generation is still running - read the draft with\nbazar__get_advertisement_draft in a few seconds. ATTRIBUTES_PENDING again means something is still\nbeing asked; show the remaining questions. REJECTED means moderation refused something: rejectedParts\nlists which parts (PHOTOS, BRIEF, TITLE, DESCRIPTION), and rejectionReason, when present, is a\nsentence written for you to pass on - without one, tell the user moderation refused those parts and\noffer to start over with bazar__create_advertisement_draft. ERRORED means the pipeline failed, and\nerrorReason is a sentence written for you to pass on. OTHER means Bazar reported a state this service\ndoes not know yet - read the draft again with bazar__get_advertisement_draft.\n\nRetry with the same idempotencyKey while the draft is still waiting on answers; use a new one for a\ndifferent draft.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "draftId": {
+     "type": "string",
+     "description": "Draft id the questions came from"
+    },
+    "answers": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "answer": {
+        "type": "string"
+       },
+       "questionId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "answer",
+       "questionId"
+      ]
+     },
+     "description": "One entry per question the user answered: questionId from pendingQuestions, and their answer, at most 50 characters. Omit the ones they did not answer"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "draftId",
+    "answers",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__create_advertisement_draft",
+  "title": "Створити оголошення на Базарі",
+  "description": "Start a new Bazar (Базар) advertisement (оголошення) for the current seller from photos that are\nalready uploaded and a sentence of the user's own words about the item. Use this when the user wants\nto sell something new - \"хочу продати\", \"виставити на Базарі\", \"створи оголошення\".\n\nUpload the photos first. For each picture, call bazar__create_photo_upload_link, run the command it\nreturns, and keep the photoUploadId; pass them here as photoUploadIds, in the order the user wants\nbuyers to see them - the first one is the photo that represents the advertisement. At least one is\nrequired and nine is the most Bazar shows. If the user's photos are only on their phone, this tool\ncannot be used at all and no other tool here changes that: tell the user the advertisement has to be\ncreated in the mono app, rather than calling this to find out.\n\nbrief is the user's own description of the item, not yours: what it is, its condition, size,\ndefects, anything a buyer would ask. Bazar's generator writes the title and the description from it,\nso a richer brief is a better advertisement. Do not invent facts the user did not give you.\n\nWhat comes back is a draft (чернетка) and a status that says what to do next. ATTRIBUTES_PENDING\nmeans Bazar is asking about the item: show the user the questions in pendingQuestions, in their own\nwords, and send the answers with bazar__answer_advertisement_draft_questions. READY_TO_PUBLISH means\nnothing was asked and the title and description are written: show them to the user, and publish with\nbazar__publish_advertisement_draft once they agree. CLIENT_PAYLOAD_PROCESSING means it is still\nworking - wait a few seconds and read it with bazar__get_advertisement_draft rather than calling\nthis again. REJECTED means moderation refused something: rejectedParts lists which parts (PHOTOS,\nBRIEF, TITLE, DESCRIPTION), and rejectionReason, when present, is a sentence written for you to pass\non; without one, tell the user moderation refused those parts and offer to start over with different\nphotos or wording. ERRORED means the pipeline failed; errorReason is a sentence saying what failed\nand what to offer the user. A status this description does not list arrives as OTHER: Bazar reported\na state this service does not know yet, so read the draft again with bazar__get_advertisement_draft,\nand if it is still OTHER, tell the user to finish the advertisement in the mono app.\n\nOne draft at a time. If the seller already has an unfinished one, this is refused and the error says\nwhat state it is in - continue that one (bazar__get_advertisement_draft without a draftId reads it),\nor call again with discardUnfinishedDraft set to true, but tell the user what they are about to throw\naway first. What this creates is not published until\nbazar__publish_advertisement_draft, so nothing here is visible to buyers yet.\n\nRetry with the same idempotencyKey; a retry returns the draft the first attempt created instead of\nmaking a second one. Use a new key only for a genuinely different advertisement.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "photoUploadIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "photoUploadIds from bazar__create_photo_upload_link, already uploaded, in display order; 1 to 9"
+    },
+    "brief": {
+     "type": "string",
+     "description": "The user's own words about the item - what it is, its condition, size, defects. Bazar writes the title and description from this"
+    },
+    "priceUah": {
+     "type": "number",
+     "description": "Price in UAH, at least 1.00; for an auction this is the starting price"
+    },
+    "type": {
+     "type": "string",
+     "description": "REGULAR for a fixed price, AUCTION for bidding; defaults to REGULAR and can only be chosen here"
+    },
+    "totalStock": {
+     "type": "integer",
+     "format": "int32",
+     "description": "How many of the item the seller has; ФОП sellers only, REGULAR only"
+    },
+    "discardUnfinishedDraft": {
+     "type": "boolean",
+     "description": "Pass true only after the user agreed to throw away their unfinished draft"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "photoUploadIds",
+    "brief",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__get_advertisement_draft",
+  "title": "Чернетка оголошення на Базарі",
+  "description": "Read an unfinished Bazar (Базар) advertisement draft (чернетка) of the current seller: its status,\nits photos, the questions it is waiting on, and the title and description Bazar generated. It is\nread-only and safe to call as often as needed.\n\nCall it with draftId to re-check a draft whose processing was still running when another tool\nreturned - a status of CLIENT_PAYLOAD_PROCESSING, PHOTO_UPDATE_MODERATION or POST_CONTENT_PROCESSING\nmeans exactly that, and a few seconds later this tool usually has the answer.\n\nCall it with no draftId when the seller has an unfinished draft whose id this conversation no longer\nholds - a new conversation, or one where an earlier call returned while the draft was still\nprocessing. Bazar answers with whatever that seller has unfinished.\n\nIf the seller has nothing unfinished, this fails and says so rather than returning an empty draft.\nStart one with bazar__create_advertisement_draft once the photos are uploaded; if the user's photos\nare only on their phone, the advertisement has to be created in the mono app instead.\n\nThe status says what to do next, and the other tools' descriptions explain each value.\npendingQuestions means the pipeline is waiting on bazar__answer_advertisement_draft_questions;\nREADY_TO_PUBLISH means it is waiting on the user's approval and then\nbazar__publish_advertisement_draft. NEW means nothing was ever submitted to this draft and nothing\ncan be added to it: start a new one with bazar__create_advertisement_draft. OTHER means Bazar\nreported a state this service does not know yet: read it once more in a few seconds, and if it is\nstill OTHER, tell the user to finish the advertisement in the mono app.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "draftId": {
+     "type": "string",
+     "description": "Draft id from an earlier call; omit it to read whatever the seller currently has unfinished"
+    }
+   },
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__publish_advertisement_draft",
+  "title": "Опублікувати оголошення",
+  "description": "Publish an advertisement draft (чернетка), which makes it a live Bazar (Базар) advertisement\n(оголошення) buyers can find and buy. Only a draft whose status is READY_TO_PUBLISH can be\npublished.\n\nThis is the step the user has to agree to. Show them the title, the description and the price\nexactly as they will appear, and publish only once they say yes. Pass the draft's generated title\nand description back unchanged unless the user asked for an edit; a title must be 3 to 100\ncharacters and a description 10 to 1000.\n\nLeave finalPriceUah out to publish the price already on the draft. Pass finalTotalStock only for a\nФОП seller with more than one of the item.\n\nPUBLISHED means it is live: tell the user and give them sharingUrl, which is the link they can send\nto a buyer. POST_CONTENT_PROCESSING means Bazar accepted it and is still finishing - for an auction\n(аукціон) that is the normal answer, because the auction itself is created afterwards; read the\ndraft with bazar__get_advertisement_draft in a few seconds. REJECTED means moderation refused the\nfinal content: rejectedParts lists which parts (PHOTOS, BRIEF, TITLE, DESCRIPTION), and\nrejectionReason, when present, is a sentence written for you to pass on. ERRORED means Bazar could not\npublish it, and errorReason says what to tell the user. OTHER means Bazar reported a state this\nservice does not know yet - read the draft again with bazar__get_advertisement_draft.\n\nRetry with the same idempotencyKey. A retry after a failure does not publish twice - it finds out\nwhether the first attempt landed and tells you. Changing anything about a published advertisement\nafterwards goes through bazar__update_advertisement_price, bazar__update_advertisement_title and\nbazar__update_advertisement_description.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "draftId": {
+     "type": "string",
+     "description": "Draft id to publish"
+    },
+    "finalTitle": {
+     "type": "string",
+     "description": "The title as it will appear, 3 to 100 characters; normally the draft's generated one, confirmed with the user"
+    },
+    "finalDescription": {
+     "type": "string",
+     "description": "The description as it will appear, 10 to 1000 characters; normally the draft's generated one, confirmed with the user"
+    },
+    "finalPriceUah": {
+     "type": "number",
+     "description": "Price in UAH to publish at; omit to keep the draft's own price"
+    },
+    "finalTotalStock": {
+     "type": "integer",
+     "format": "int32",
+     "description": "How many of the item there are; ФОП sellers only"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "draftId",
+    "finalTitle",
+    "finalDescription",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__add_advertisement_photo",
+  "title": "Додати фото до оголошення",
+  "description": "Add one already-uploaded photo to one live Bazar (Базар) advertisement (оголошення) of the current\nseller. This is the second half of adding a photo: call bazar__create_photo_upload_link first, run\nthe command it gives you, confirm it printed 200, and only then call this. If the upload did not\nsucceed there is nothing to add - say so instead of calling this tool.\n\nGet the advertisementId from bazar__find_my_advertisement, and show the user what you are about to\nadd the photo to before calling. The photo goes to the end of the gallery, so nothing the seller\nalready has is moved or lost. Pass makeMainPhoto only when the user wants this picture to be the\nfirst one buyers see - that does change which photo represents the advertisement, so get it\nconfirmed.\n\nAn advertisement holds at most 9 photos. At 9 this is refused and the user has to delete one in the\nBazar app first; there is no way to remove a photo here.\n\nBazar moderates every new photo, and that check runs before the change can be published, so this\ncall can take a while. The result says what happened: APPLIED - the photo is live; UNCHANGED - that\nphoto was already in the gallery in that position; NOT_APPLIED - Bazar refused it, the gallery is\nuntouched, and rejectionReason says what to tell the user; PROCESSING - accepted and still being\nchecked, so re-read the advertisement with bazar__find_my_advertisement in a few seconds.\n\nPreconditions Bazar enforces: the advertisement must be active, no price offer (торг) may be waiting\nfor an answer, and an auction (аукціон) must have no bids yet.\n\nOn PROCESSING, retry with the same idempotencyKey rather than starting over - the uploaded photo is\nstill in storage and a retry picks it up. Reuse the same idempotencyKey for any retry of the same\nphoto; use a new one only for a different photo.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id from bazar__find_my_advertisement"
+    },
+    "photoUploadId": {
+     "type": "string",
+     "description": "photoUploadId from bazar__create_photo_upload_link, already uploaded"
+    },
+    "makeMainPhoto": {
+     "type": "boolean",
+     "description": "Put this photo first so it becomes the one buyers see; defaults to false"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "advertisementId",
+    "photoUploadId",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__create_photo_upload_link",
+  "title": "Отримати лінк для завантаження фото",
+  "description": "Get a one-time link for uploading one photo, so it can then be used on one of the current seller's\nBazar (Базар) advertisements (оголошення). Call this first, then upload the file yourself, then use\nthe photoUploadId it returns: with bazar__add_advertisement_photo to add the photo to an\nadvertisement the seller already has, or with bazar__create_advertisement_draft to create a new\nadvertisement out of one or more uploaded photos. It is read-only: it writes nothing and touches no\nadvertisement, so it needs no confirmation and no advertisementId.\n\nuploadCommand is a complete shell command. Substitute <FILE_PATH> with the path to the user's file\nand run it, unchanged otherwise. It prints the response body, then the HTTP status on the last line.\n200 means the photo is stored, and the body carries the same photoUploadId this tool returned.\nAnything else means it is not stored: read the body before telling the user anything, because its\nmessage says what happened and whether running the command again is worth it. Quote that message to\nthe user as-is when it is not.\n\nIf the status is 000, or curl says the CONNECT tunnel failed or a proxy refused the connection, the\nrequest never left your own environment: the network your shell runs in does not allow the host in\nuploadUrl. Running the command again, or with a new link, will not help until that changes. Tell\nthe user to add the host from uploadUrl (the host name only, no path) to the allowed domains in\ntheir Claude settings, under Capabilities, in the code execution network access section, and to say\nwhen it is done. Then call this tool again for a fresh link and run the new command.\n\nA 429 with an empty body is the gateway pacing uploads from your network, not a verdict on the file:\nthe link is still valid, so wait a few seconds and run the same command again.\n\nThe link lives 10 minutes. If it expires, or if the body says the link is unknown or already used,\ncall this tool again for a new one and run the new command; the photoUploadId from a dead link is\nworthless. The file must be at most 1.5 MB and a JPEG, PNG or WebP - a larger file is refused, so\ncheck the size before uploading if the user mentions one.\n\nAn advertisement holds at most 9 photos. If the user is already at 9, adding another will be refused\n- read the advertisement with bazar__find_my_advertisement first when you are unsure, and tell the\nuser they have to delete one in the Bazar app before a new one will fit, rather than having them\nfind a file for nothing.\n\nIf you cannot run shell commands, POST the file to uploadUrl as multipart/form-data under the field\nname \"file\" - there is nothing else to send, the link itself carries the authorisation. If you can\ndo neither, tell the user this needs the Bazar app and do not call this tool.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "contentType": {
+     "type": "string",
+     "description": "Media type of the user's file: image/jpeg, image/png or image/webp"
+    },
+    "fileName": {
+     "type": "string",
+     "description": "The file's own name, if the user mentioned it"
+    }
+   },
+   "required": [
+    "contentType"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__delete_advertisement",
+  "title": "Видалити оголошення",
+  "description": "Permanently delete one of the current seller's Bazar (Базар) advertisements (оголошення). Deletion cannot\nbe undone: the advertisement disappears for buyers at once, and neither this tool, the Bazar app nor\nsupport can bring it back - the seller would have to create it again from scratch. Use it only when the\nuser asks to delete or remove an advertisement - \"видали оголошення про кросівки\". It deletes the whole\nadvertisement; it is not a way to remove one photo from it, which is not possible here.\n\nBefore every call:\n  1. Get the advertisementId from bazar__find_my_advertisement in this conversation - never delete by an\n     id you remember or guessed.\n  2. Show the user which advertisement it is - its title and price, and its photo when you have one - and\n     say plainly that deleting it is permanent and cannot be undone.\n  3. Ask them to confirm deleting this specific advertisement, and wait for an explicit yes in reply to\n     that question. A general request to \"clean up\" or \"remove the old ones\", or a yes to a different\n     question, is not that confirmation; nor is one yes for several advertisements - confirm each one by\n     its title. If the user hesitates, do not delete; offer to change the price, title or description\n     instead.\n\nBazar deletes an active advertisement that has no price offer (торг) waiting for an answer, an inactive\none, and an auction (аукціон) that is active and has no bids yet. A reserved, ordered or sold\nadvertisement cannot be deleted; the refusal says which rule is in the way and whether anything can be\ndone about it.\n\nDELETED means the advertisement is gone. Reuse the same idempotencyKey to retry; a retry after a success\nreturns DELETED again without touching Bazar. If the call fails without saying whether the advertisement\nwas deleted, re-read it with bazar__find_my_advertisement by advertisementId before calling again - if\nBazar no longer returns it, it was deleted.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id from bazar__find_my_advertisement"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this deletion (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "advertisementId",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__update_advertisement_description",
+  "title": "Змінити опис оголошення",
+  "description": "Replace the description of one live Bazar (Базар) advertisement (оголошення) of the current seller.\nGet the advertisementId and the current description from bazar__find_my_advertisement first, then get\nthe new text confirmed with the user: this overwrites the live description and cannot be undone.\n\nnewDescription is the complete replacement text, 10 to 1000 characters - there is no way to append to\nor patch the existing one. When the user wants to add to what is already there (\"додай, що є\nдоставка\"), read the current description with bazar__find_my_advertisement, write out the full new\ntext yourself, and show it to the user before calling.\n\nBazar moderates every changed text. Usually that finishes while this call is still running and the\nresult is APPLIED - the new description is already live, so just tell the user it is done. When\nmoderation runs longer the result is PROCESSING: the change was accepted, the advertisement still\nshows the old description, and you should say it is being checked and re-read with\nbazar__find_my_advertisement in a few seconds - do not call this tool again with the same text. A\ntext moderation refuses also comes back as PROCESSING when the refusal outlasts the call, so a\nre-read that still shows the old description means the new one was rejected. The other results:\nUNCHANGED - it already said exactly that; NOT_APPLIED - refused within the call, the old description\nstill stands, and rejectionReason says what to fix.\n\nPreconditions Bazar enforces: the advertisement must be active, no price offer (торг) may be waiting\nfor an answer, and an auction (аукціон) must have no bids yet. Publishing the change also cancels a\nprice offer that arrives while it is being applied, and for an auction it re-creates the auction with\nits original end time.\n\npreviousDescription in the result is what the advertisement said before the call, so you can show the\nuser what was replaced and put it back if that is not what they meant.\n\nThe idempotencyKey replays a finished result, not one that is still being moderated. So if you get\nPROCESSING, the only correct next step is to re-read the advertisement with\nbazar__find_my_advertisement - calling this tool again, with the same key or a new one, throws away\nthe moderation round already in flight and starts another one. Reuse the key only to retry a call\nthat failed outright.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id from bazar__find_my_advertisement"
+    },
+    "newDescription": {
+     "type": "string",
+     "description": "The complete new description, 10 to 1000 characters"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "advertisementId",
+    "newDescription",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__update_advertisement_price",
+  "title": "Змінити ціну оголошення",
+  "description": "Change the price of one live Bazar (Базар) advertisement (оголошення) of the current seller. Get the\nadvertisementId from bazar__find_my_advertisement, show the user the current price, and get the new\nprice confirmed before calling: this overwrites the live price and cannot be undone.\n\nPreconditions Bazar enforces: the advertisement must be active, no price offer (торг) may be waiting\nfor an answer, and an auction (аукціон) must have no bids yet — for an auction the price is the\nstarting bid. Publishing the change also cancels a price offer that arrives while it is being applied.\n\nPass expectedCurrentPriceUah with the price you showed the user. If the advertisement has changed in\nthe Bazar app since, the call is refused instead of overwriting the newer price.\n\nThe result says what happened: APPLIED - the advertisement now shows the new price; UNCHANGED - it\nalready cost that; PROCESSING - accepted and still being applied, re-read it with\nbazar__find_my_advertisement in a few seconds; NOT_APPLIED - Bazar refused the change and the old\nprice stands. When favouritesNotified is true, buyers who saved the advertisement to favourites\n(обране) are being told the price dropped — worth mentioning to the user.\n\nReuse the same idempotencyKey when retrying the same change.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id from bazar__find_my_advertisement"
+    },
+    "newPriceUah": {
+     "type": "number",
+     "description": "New price in UAH, at least 1.00, at most two decimal places"
+    },
+    "expectedCurrentPriceUah": {
+     "type": "number",
+     "description": "The current price you showed the user; the call is refused if it is stale"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "advertisementId",
+    "newPriceUah",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__update_advertisement_title",
+  "title": "Змінити назву оголошення",
+  "description": "Replace the title of one live Bazar (Базар) advertisement (оголошення) of the current seller. Get the\nadvertisementId and the current title from bazar__find_my_advertisement first, then get the new title\nconfirmed with the user: this overwrites the live title and cannot be undone.\n\nnewTitle is the complete replacement, 3 to 100 characters. Renaming an advertisement also changes\nwhat the user has to say to find it again with bazar__find_my_advertisement, which searches on the\ntitle - worth mentioning if the new title drops the words they usually use.\n\nBazar moderates every changed text. Usually that finishes while this call is still running and the\nresult is APPLIED - the new title is already live. When moderation runs longer the result is\nPROCESSING: the change was accepted, the advertisement still shows the old title, and you should say\nit is being checked and re-read with bazar__find_my_advertisement in a few seconds - do not call this\ntool again with the same text. A title moderation refuses also comes back as PROCESSING when the\nrefusal outlasts the call, so a re-read that still shows the old title means the new one was\nrejected. The other results: UNCHANGED - it was already called exactly that; NOT_APPLIED - refused\nwithin the call, the old title still stands, and rejectionReason says what to fix.\n\nPreconditions Bazar enforces: the advertisement must be active, no price offer (торг) may be waiting\nfor an answer, and an auction (аукціон) must have no bids yet. Publishing the change also cancels a\nprice offer that arrives while it is being applied, and for an auction it re-creates the auction with\nits original end time.\n\nThe idempotencyKey replays a finished result, not one that is still being moderated. So if you get\nPROCESSING, the only correct next step is to re-read the advertisement with\nbazar__find_my_advertisement - calling this tool again, with the same key or a new one, throws away\nthe moderation round already in flight and starts another one. Reuse the key only to retry a call\nthat failed outright.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id from bazar__find_my_advertisement"
+    },
+    "newTitle": {
+     "type": "string",
+     "description": "The complete new title, 3 to 100 characters"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change attempt (e.g. a UUID)"
+    }
+   },
+   "required": [
+    "advertisementId",
+    "newTitle",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__find_my_advertisement",
+  "title": "Знайти моє оголошення",
+  "description": "Find one of the current seller's own Bazar (Базар) advertisements (оголошення) by what the user calls\nit, or by id, and read its current title, price and description. Use this first whenever the user\nnames an item instead of an id — \"підніми ціну на кросівках\" — and then show them what it says\nbefore changing anything. It finds one advertisement at a time: when the user wants to see\neverything they have listed, use bazar__list_my_advertisements, which returns the whole list.\n\nPass exactly one of:\n  query - the user's own words; every word must appear in the title, in any order and any case\n  advertisementId - to read exactly one advertisement, for example after changing it\n\nA lookup by advertisementId reads the advertisement directly, so it always returns the description\nand canBeModified, and no state. A search by query walks the seller's recent activity, so it always\nreturns state and stateCategory, and returns the description only when it narrows to a single match -\nwith several matches, ask the user which one and call again with that advertisementId to read its\ndescription. state, stateCategory and advertisementType carry the values bazar__list_my_advertisements\nexplains; OTHER in any of them means Bazar reported something this service does not know yet - say\nyou cannot tell what it means rather than guessing.\n\ncanBeModified is what Bazar currently believes about whether this advertisement can be edited: it\nmust be active, no price offer (торг) may be waiting for an answer, and an auction (аукціон) must have\nno bids yet. Show it to the user, but do not treat it as a gate - the editing tools get the\nauthoritative answer and say exactly what is in the way.\n\nSeveral matches mean the user has to choose - show them the titles and ask, do not guess. No matches\nwith truncated = true means the search gave up before the end of the list: either ask the user for the\nexact title and search again, or, if the advertisement is likely older than the scanned window, ask\nthe user for its id instead. It is read-only and safe to call without confirmation.\n\nThe answer may also carry a photo of each advertisement it found, so the user can see which item you\nmean - show them and say which advertisement each one belongs to when there are several. A photo is a\nconvenience: its absence says nothing about the advertisement, so never tell the user an\nadvertisement has no photo. With many matches the answer carries no photos at all rather than some of\nthem - ask the user for a more exact title if seeing them would settle which one they mean.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "What the user calls the item; every word must appear in the title"
+    },
+    "advertisementId": {
+     "type": "string",
+     "description": "Advertisement id, to re-read exactly one"
+    }
+   },
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bazar__list_my_advertisements",
+  "title": "Мої оголошення та продажі на Базарі",
+  "description": "The current seller's complete list of Bazar (Базар) advertisements (оголошення), each with what is\nhappening to it right now.\n\nThis is the only tool that returns every advertisement, so use it whenever the user wants to see\nwhat they have listed at all - \"які в мене оголошення\", \"дай список моїх оголошень\", \"покажи мої\nтовари\" - as well as for any question about how the advertisements are doing, what needs their\nattention, or what they have to do next. To read one advertisement by name or id instead, use\nbazar__find_my_advertisement. It returns only the caller's own advertisements, and it is read-only\nand safe to call without confirmation.\n\nEach item carries how many people viewed it and saved it to favourites (обране), how many are left\nin stock (в наявності), a price offer (торг) waiting for an answer, an auction (аукціон) running or\nalready won and awaiting payment, a paid order (замовлення) waiting to be shipped, and when the\npayout (виплата) arrives.\n\nstateCategory says how urgent an item is: REQUIRES_ACTION - the seller must act now;\nREQUIRES_ATTENTION - in progress, nothing to do yet; ADVERTISEMENTS - active with no sale in\nprogress; INACTIVE_ADVERTISEMENTS - not visible to buyers.\n\nstate says exactly what is going on, and most of the values read for themselves:\nOFFER_ACTIVE_WAITING_SELLER, OFFER_ACTIVE_WAITING_BUYER (the seller has already replied),\nOFFER_ACCEPTED, ORDER_WAITING_SELLER_SHIPMENT, AUCTION_PAYMENT_PENDING (ended with a winner who has\nnot paid yet), ADVERTISEMENT_ACTIVE, ADVERTISEMENT_REJECTED (refused by moderation),\nADVERTISEMENT_INACTIVE (hidden, or out of stock).\n\nactivityType is ADVERTISEMENT, OFFER, AUCTION or ORDER; advertisementType is REGULAR or AUCTION.\ncancelledReason, present only on a cancelled order, is NOT_SENT_BY_SELLER, CANCELLED_BY_SELLER,\nCANCELLED_BY_BUYER, CANCELLED_BY_SUPPORT, REFUSED_BY_BUYER, DISPUTED_AS_CANCELLED,\nDESTROYED_BY_ENEMY_ATTACK or UNKNOWN (Bazar itself did not record why). Any other value of state,\nstateCategory, activityType, advertisementType or cancelledReason arrives as OTHER: Bazar reported\nsomething this service does not know yet, so tell the user you cannot say what it means rather than\nguessing.\n\nOnly the fields that apply to an item are present, and every timestamp is absolute: compare\nofferExpiresAt, shipmentDueAt, paymentDueAt and payoutScheduledAt against asOf on the page, which is\nthe server's current time, not against your own idea of \"now\".\n\nOne call answers with the seller's whole list, newest activity first - this tool reads the feed's\npages itself. No nextCursor means nothing was left out, which is the normal case: say the list is\ncomplete and do not offer to load more. A nextCursor comes back only for a seller with more items\nthan one answer can carry; pass it as cursor to read on from there.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "cursor": {
+     "type": "string",
+     "description": "Omit this. Pass it only to read on from a result that came back with a nextCursor"
+    }
+   },
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__add_to_cart",
+  "title": "Додати в кошик на Маркеті",
+  "description": "Add an offer to the user's Market (Маркет) cart (кошик). Read the cart with market__get_cart first and\ntell the user what is already in it: a change to a cart you have not seen as it is now — including one\nthe user changed in the monobank app since — is refused. quantity is added on top of what the cart\nalready holds of this offer, and the line is selected for checkout. Take offerId from market__get_product\n(the seller's offer the user chose) or bestOfferId from market__search_products — never a productId.\nConfirm the product, seller and quantity with the user first.\n\nOnly an offer that can be bought now is added: one out of stock is refused and left out of the cart.\nThe cart holds a limited number of different offers and each offer has its own maximum quantity; a\nrefusal says which limit was hit. Reuse the same idempotencyKey when retrying, so a retry does not add a\nsecond time. Returns the whole cart after the change.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "offerId": {
+     "type": "string",
+     "description": "offerId of the seller's offer"
+    },
+    "quantity": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Units to add, default 1"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change (e.g. a UUID); reuse it when retrying the same change"
+    }
+   },
+   "required": [
+    "offerId",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__clear_cart",
+  "title": "Очистити кошик",
+  "description": "Remove every line from the user's Market (Маркет) cart (кошик), including what they added in the app\nthemselves. Read it with market__get_cart, show the user what is in it and get an explicit yes before\ncalling this — it is refused for a cart you have not seen as it is now. Returns the empty cart.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change (e.g. a UUID); reuse it when retrying the same change"
+    }
+   },
+   "required": [
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__create_checkout_link",
+  "title": "Перейти до оплати на Маркеті",
+  "description": "Give the user the link to pay for their Market (Маркет) cart (кошик). Checkout (оформлення\nзамовлення) — delivery, recipient and payment (оплата) — works only in the monobank app, so this is the\nlast step here: the link opens Market's checkout in the app with the lines listed in linesToPay, for\ntotalUah before delivery. Use it once the user has what they want in the cart.\n\nShow checkoutUrl as a link and tell the user to open it on the phone with the monobank app. If checkout\nsends them back to the main screen — their Market account is not set up yet — cartUrl opens the cart,\nwhose own checkout button finishes the setup. linesLeftOut counts lines that stay in the cart unpaid,\nbecause they are not selected or not available. Refused when nothing in the cart can be paid.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__get_cart",
+  "title": "Мій кошик на Маркеті",
+  "description": "Read the user's Market (Маркет) cart (кошик) — the same cart the monobank app shows. Each line has the\nofferId, product, quantity, price, seller, whether it is available and whether it will be paid at\ncheckout, and the limits on its quantity. The totals count only the lines that will be paid, discounts\napplied, before delivery. Stock itself is checked only at checkout, in the app.\n\nRead it before every change and whenever the user may have touched the cart in the app: a change to a\ncart you have not seen as it is now is refused.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__remove_from_cart",
+  "title": "Прибрати з кошика",
+  "description": "Remove one offer from the user's Market (Маркет) cart (кошик), whatever its quantity. Removing an offer\nthat is not in the cart is not an error. Refused until you have read the cart with market__get_cart as\nit is now. Returns the whole cart after the change.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "offerId": {
+     "type": "string",
+     "description": "offerId of a line in the cart"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change (e.g. a UUID); reuse it when retrying the same change"
+    }
+   },
+   "required": [
+    "offerId",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__set_cart_item_quantity",
+  "title": "Змінити кількість у кошику",
+  "description": "Set how many units of an offer the user's Market (Маркет) cart (кошик) holds — the new total, not an\namount to add; 0 removes the line. The line is selected for checkout. Market fits the quantity to the\noffer's limits rather than refusing, so read the returned cart for the quantity that was kept. Refused\nuntil you have read the cart with market__get_cart as it is now. Returns the whole cart after the\nchange.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "offerId": {
+     "type": "string",
+     "description": "offerId of a line in the cart"
+    },
+    "quantity": {
+     "type": "integer",
+     "format": "int32",
+     "description": "The line's new quantity; 0 removes it"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "description": "Client-generated unique key for this change (e.g. a UUID); reuse it when retrying the same change"
+    }
+   },
+   "required": [
+    "offerId",
+    "quantity",
+    "idempotencyKey"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__get_product",
+  "title": "Товар на Маркеті",
+  "description": "Read one Market (Маркет) product in full: description, characteristics, rating, its variations (other\nsizes or colours, each its own productId), and every seller's offer that can be bought now with price,\nold price, days to dispatch, delivery options and their prices, warranty in months and how many units\none cart may hold. Offers out of stock are left out; with none left, available is false and the product\ncannot be bought now — say so and suggest an available variation or another product instead.\n\nUse it before recommending or adding a product, and once per product to compare several. An offer's\nofferId is what market__add_to_cart takes; the productId is not. Prices are whole hryvnias. Delivery\ndates are not here — the app shows them at checkout.\n\nproductUrl is the product's page on Market: it opens in any browser and leads on to the app, where the\npurchase happens. photoUrls are links to its photos, the main one first, at most five, and empty when it\nhas none. When you present the product, give productUrl and show a photo; never make up a link.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "productId": {
+     "type": "string",
+     "description": "productId from market__search_products or a variation"
+    }
+   },
+   "required": [
+    "productId"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__search_products",
+  "title": "Пошук товарів на Маркеті",
+  "description": "Search Market (Маркет), monobank's marketplace, for products the user wants to buy. Use this when the\nuser asks to find, choose or compare goods (\"знайди навушники до 3000\", \"який пилосос взяти\") — not for\nBazar (Базар) advertisements.\n\nReturns one page of products that can be bought now, each with its best price, discount, rating,\nbestOfferId, productUrl (its page on Market) and, when it has one, photoUrl (a link to its main photo),\nplus the filters and categories of the whole result with how many products each option has. When you\npresent a product, give its productUrl and show its photo; never make up a link. Narrow a search by calling again with codes taken from that answer: filters is an object of filter\ncode to option codes (e.g. {\"brand\": [\"apple\"]}), categories a list of category codes. Prices are whole\nhryvnias. The price and rating filters have their own parameters — priceFromUah / priceToUah and\nminRatingOutOf5 — and are refused inside filters. For the next page pass nextOffset as offset.\n\nA search result is a preview: for the description, characteristics, every seller's offer, delivery and\nwarranty, call market__get_product with the productId. Market limits search to a few calls per second\nper buyer, so refine with filters instead of firing many searches at once.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "What the user is looking for, in their words"
+    },
+    "categories": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Category codes from an earlier answer's categories"
+    },
+    "filters": {
+     "type": "object",
+     "description": "Filter code to option codes, both exactly as an earlier answer's filters give them; options of one filter are OR'ed, different filters AND'ed"
+    },
+    "priceFromUah": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Lowest price in whole hryvnias"
+    },
+    "priceToUah": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Highest price in whole hryvnias"
+    },
+    "minRatingOutOf5": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Only products rated at least this, 1 to 5"
+    },
+    "sort": {
+     "type": "string",
+     "description": "relevance (default), price.asc or price.desc"
+    },
+    "limit": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Products per page, default 10, at most 24 (more is cut to 24)"
+    },
+    "offset": {
+     "type": "integer",
+     "format": "int32",
+     "description": "nextOffset of the previous page, default 0"
+    }
+   },
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__get_order",
+  "title": "Замовлення на Маркеті",
+  "description": "Read one of the user's Market (Маркет) orders (замовлення) in full: the product, seller, price and\nquantity; what it costs after any cancelled or returned units; payment, including pay-in-parts (оплата\nчастинами); delivery — the Nova Post branch, courier address or store, when it is expected, by when to\npick it up, and the tracking number (ТТН); and where a cancellation or return stands. Take orderNumber\nfrom market__list_my_orders, or the number the user quotes.\n\nCancelling an order or asking for a return works only in the monobank app: when the user wants either,\nshow orderUrl as a link and tell them to open it on the phone with the app. returnAllowed and\nreturnAllowedUntil say whether a return can still be asked for. Refused when the user has no order with\nthis number.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "orderNumber": {
+     "type": "string",
+     "description": "orderNumber from market__list_my_orders"
+    }
+   },
+   "required": [
+    "orderNumber"
+   ]
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "market__list_my_orders",
+  "title": "Мої замовлення на Маркеті",
+  "description": "List the user's Market (Маркет) orders (замовлення), newest first — what they bought, from which seller,\nfor how much, and where each order stands. Use this when the user asks about their purchases or a\ndelivery (\"де моє замовлення\", \"що я замовляв на Маркеті\", \"коли приїде посилка\") — not for Bazar\n(Базар) sales.\n\nOne order is one product from one seller: buying three things at once makes three orders. status is new\n(paid, waiting for the seller to confirm), confirmed (the seller is preparing it), sent (handed to Nova\nPost), arrived (waiting at the branch or parcel locker), completed (received), canceled, returned or\narchived. An unpaid order is not listed. trackingNumber is the Nova Post tracking number (ТТН), once the\nparcel is sent. Prices are hryvnias.\n\nFor delivery details, cancellation, return and a link that opens the order in the app, call\nmarket__get_order with orderNumber. For the next page pass nextOffset as offset.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "format": "int32",
+     "description": "Orders per page, default 10, at most 50 (more is cut to 50)"
+    },
+    "offset": {
+     "type": "integer",
+     "format": "int32",
+     "description": "nextOffset of the previous page, default 0"
+    }
+   },
+   "required": []
+  },
+  "annotations": {
+   "title": "",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ }
+]

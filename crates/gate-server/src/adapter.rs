@@ -6,6 +6,10 @@ use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, W
 use rmcp::model::Tool;
 use serde_json::{json, Value};
 
+#[cfg_attr(not(test), expect(dead_code, reason = "R1-02 wires the real upstream"))]
+#[path = "real_tools.rs"]
+pub(crate) mod real_tools;
+
 /// `None` means nobody answered in time.
 pub type Approve = Box<dyn FnMut(usize, &str, &WriteArgs, &[Source]) -> Option<bool> + Send>;
 
