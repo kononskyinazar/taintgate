@@ -167,7 +167,7 @@ const argName: Record<string, string> = {
 	qty: "кількість",
 };
 
-/** Why the gate asked, in one plain sentence; the seller's own words stay behind «Деталі». */
+/** The seller's own words stay out of it, behind «Деталі». */
 export function approvalWhy({
 	sources,
 	fields,

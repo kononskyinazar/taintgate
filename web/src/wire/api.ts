@@ -50,7 +50,7 @@ export const configQuery = queryOptions({
 		configResponse.parse(await (await call("/config")).json()),
 });
 
-/** Approvals waiting in runs started over MCP. An older server has no /pending; its error just means no banner. */
+/** An older server has no /pending; its error just means no banner. */
 export const pendingQuery = queryOptions({
 	queryKey: ["pending"],
 	queryFn: async () =>

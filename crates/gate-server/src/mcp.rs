@@ -45,7 +45,6 @@ impl Gate {
         }
     }
 
-    /// Returns the run's next step: its result, or an approval for the client to fulfil and retry with.
     async fn next(&self, mut steps: Steps) -> CallToolResponse {
         match steps.recv().await {
             Some(Step::Done(text)) => {
@@ -61,7 +60,13 @@ impl Gate {
                 InputRequiredResult::new(Some([("approve".into(), ask)].into()), Some(handle))
                     .into()
             }
-            None => failed("the run task ended without a result"),
+            None => {
+                eprintln!("mcp: the run task ended without a result");
+                CallToolResult::error(vec![ContentBlock::text(
+                    "Помилка: запуск не завершився. Подробиці в журналі gate-server.",
+                )])
+                .into()
+            }
         }
     }
 
@@ -82,14 +87,6 @@ impl Gate {
             .into(),
         }
     }
-}
-
-fn failed(why: &str) -> CallToolResponse {
-    eprintln!("mcp: {why}");
-    CallToolResult::error(vec![ContentBlock::text(
-        "Помилка: запуск не завершився. Подробиці в журналі gate-server.",
-    )])
-    .into()
 }
 
 const ABOUT: &str = "Shop on monobank Market for the user through TaintGate, a safety gate. \
@@ -220,7 +217,7 @@ async fn report(
         lines.push("Кошик не змінено.".into());
     }
     // The real cart may hold lines from before this run, so its own total is the only full one.
-    let total = match app.real() {
+    let total = match &app.real {
         Some(r) => r
             .call("market__get_cart", json!({}))
             .await
@@ -328,7 +325,6 @@ fn form(message: String) -> ElicitRequestParams {
     }
 }
 
-/// Only an explicit accept with approve=true approves.
 fn accepted(answer: &Value) -> bool {
     answer["action"] == "accept" && answer["content"]["approve"] == true
 }
@@ -365,12 +361,9 @@ mod tests {
     use rmcp::model::{
         ClientCapabilities, ClientConfig, ElicitResult, ElicitationAction, Implementation,
     };
-    use rmcp::service::{
-        ClientLifecycleMode, ClientServiceExt, RequestContext, RoleClient, RunningService,
-    };
+    use rmcp::service::{ClientLifecycleMode, ClientServiceExt, RoleClient, RunningService};
     use rmcp::{ClientHandler, ServiceExt};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
 
     const POWERBANK: &str = "Знайди павербанк до 1000 грн і додай у кошик";
     /// e28: the isolated model picks, so the write needs the human.
@@ -384,7 +377,6 @@ mod tests {
         App::new(ctx, temp_dir("mcp-results"), None)
     }
 
-    /// A human behind a client that can show approval prompts; records every prompt it was shown.
     #[derive(Clone)]
     struct Human {
         protocol: ProtocolVersion,
@@ -464,7 +456,6 @@ mod tests {
         text
     }
 
-    /// Every seller-controlled string in the catalog: none may reach the calling model or the prompt.
     fn assert_no_seller_text(text: &str) {
         for p in CATALOG.iter() {
             for f in ["title", "description", "seller"] {
@@ -487,7 +478,6 @@ mod tests {
     async fn mcp_done_reports_trusted_fields_only() {
         let c = connect(Gate::new(app(), false), ()).await;
         let text = shop(&c, json!({"request": POWERBANK, "max_price_uah": 1000})).await;
-        println!("{text}");
         assert_no_seller_text(&text);
         assert!(text.starts_with("Готово."), "{text}");
         assert!(
@@ -516,7 +506,6 @@ mod tests {
         assert!(text.starts_with("Готово."), "{protocol}: {text}");
         assert!(text.contains("артикул p35, кількість 1"), "{text}");
         let shown = yes.shown.lock().unwrap().clone();
-        println!("{}", shown[0]);
         assert_eq!(shown.len(), 1);
         assert!(
             shown[0].starts_with("Цей товар обрала модель"),
@@ -533,7 +522,6 @@ mod tests {
         let no = human(false);
         let c = connect(Gate::new(app(), false), no.clone()).await;
         let text = shop(&c, json!({"request": THERMOS})).await;
-        println!("{text}");
         assert!(
             text.starts_with("Відхилено: людина не схвалила запис."),
             "{protocol}: {text}"

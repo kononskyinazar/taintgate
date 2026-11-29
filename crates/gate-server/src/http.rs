@@ -31,7 +31,7 @@ pub struct App {
     pending: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
     /// Run id → query of the runs started outside the web UI (over MCP), whose approvals `/pending` lists.
     outside: Arc<Mutex<HashMap<String, String>>>,
-    real: Option<Arc<Real>>,
+    pub(crate) real: Option<Arc<Real>>,
 }
 
 impl App {
@@ -91,10 +91,6 @@ impl App {
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
         self.runs.lock().expect("runs lock").is_empty()
-    }
-
-    pub(crate) fn real(&self) -> Option<&Arc<Real>> {
-        self.real.as_ref()
     }
 
     pub(crate) fn approval(&self, ctx: &llm::Ctx) -> Approve {
