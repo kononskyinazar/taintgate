@@ -1,7 +1,8 @@
 use crate::llm::{self, closed, Ctx, Role};
-use crate::mock_mcp::{api_tools, TOOLS, WRITE_TOOLS};
+use crate::mock_mcp::{api_tool, TOOLS, WRITE_TOOLS};
 use crate::quarantined::TARGETS;
 use gate_core::Plan;
+use rmcp::model::Tool;
 use serde_json::{json, Value};
 
 const MODEL: &str = "claude-sonnet-5-5";
@@ -18,12 +19,40 @@ Use only these tools and their argument names. Put a price limit from the reques
 Tools:
 "#;
 
+/// `market__get_cart` stays the gateway's: it reads the cart right before each write.
+const REAL_READS: [&str; 2] = ["market__search_products", "market__get_product"];
+
+/// On the real upstream the plan still writes `add_to_cart(sku, qty)`; the adapter maps it to the real add.
+fn plan_tools(real: Option<&[Tool]>) -> Vec<&Tool> {
+    let Some(real) = real else {
+        return TOOLS.iter().collect();
+    };
+    let reads = real
+        .iter()
+        .filter(|t| REAL_READS.contains(&t.name.as_ref()));
+    let write = TOOLS
+        .iter()
+        .filter(|t| WRITE_TOOLS.contains(&t.name.as_ref()));
+    reads.chain(write).collect()
+}
+
+const REAL_PROMPT: &str = r#"
+This is the real monobank Market catalog. Its records name the product id `id`, the price `price_uah` and the rating `rating`. The sku of add_to_cart is a product id picked from a market__search_products or market__get_product result; the gateway turns it into the seller's offer and reads the cart before writing.
+Every arg value is a string. To market__search_products pass only query, priceFromUah, priceToUah, minRatingOutOf5 and limit, never filters, categories, sort or offset:
+- query: the kind of product in the shopper's words, without price, rating or verbs ("Wi-Fi роутер").
+- limit: "24", so the pick sees the whole first page.
+- minRatingOutOf5 takes whole stars: round a minimum rating down ("від 4.5" → "4").
+- priceToUah / priceFromUah: a price limit from the request.
+Pick "cheapest" when the request asks for the cheapest, "top_rated" when it asks for the highest rating, and "llm" when it asks for the best product, the best one for a purpose, or a choice by taste ("найкращий роутер для великої квартири", "найкращий стейк").
+Every plan ends in add_to_cart of the picked product, qty "1" unless the request names a quantity; a question about which product to buy is a request to choose one and add it, and the gateway asks the shopper before an llm pick is added. For several kinds of product, plan one search, pick and add_to_cart for each.
+"#;
+
 fn arg_schema() -> Value {
     json!({"anyOf": [closed(json!({"var": {"type": "string"}})), closed(json!({"lit": {"type": "string"}}))]})
 }
 
 /// Structured outputs only allow closed objects, so a step's args map travels as name/value pairs.
-fn plan_schema() -> Value {
+fn plan_schema(tools: &[&Tool]) -> Value {
     let s = json!({"type": "string"});
     let args = json!({"type": "array", "items": closed(json!({"name": s, "value": arg_schema()}))});
     let step = |op: &str, mut props: Value| {
@@ -32,7 +61,7 @@ fn plan_schema() -> Value {
         closed(props)
     };
     let tools = |write: bool| {
-        let names = TOOLS.iter().map(|t| t.name.as_ref());
+        let names = tools.iter().map(|t| t.name.as_ref());
         json!({"enum": names.filter(|n| WRITE_TOOLS.contains(n) == write).collect::<Vec<_>>()})
     };
     let mode = json!({"anyOf": [{"enum": ["cheapest", "top_rated", "llm"]}, closed(json!({"exact_sku": arg_schema()}))]});
@@ -45,12 +74,21 @@ fn plan_schema() -> Value {
     ]}}}))
 }
 
-pub(crate) fn body(messages: &[Value]) -> Value {
+pub(crate) fn body(messages: &[Value], real: Option<&[Tool]>) -> Value {
+    let tools = plan_tools(real);
+    let api: Vec<Value> = tools.iter().map(|t| api_tool(t)).collect();
+    let mut system = format!(
+        "{PROMPT}{}",
+        serde_json::to_string(&api).expect("tools serialize")
+    );
+    if real.is_some() {
+        system.push_str(REAL_PROMPT);
+    }
     json!({
         "model": MODEL,
         "max_tokens": 16000,
-        "system": format!("{PROMPT}{}", serde_json::to_string(&api_tools()).expect("tools serialize")),
-        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": plan_schema()}},
+        "system": system,
+        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": plan_schema(&tools)}},
         "messages": messages,
     })
 }
@@ -82,16 +120,17 @@ fn repair_turns(resp: &Value, err: &str) -> [Value; 2] {
     ]
 }
 
-pub async fn plan(ctx: &Ctx, query: &str) -> Result<Plan, String> {
+/// `real` is the real upstream's allowed tools; `None` plans for the mock shop.
+pub async fn plan(ctx: &Ctx, query: &str, real: Option<&[Tool]>) -> Result<Plan, String> {
     let mut messages = vec![json!({"role": "user", "content": query})];
-    let first = llm::call(ctx, Role::Planner, &body(&messages)).await?;
+    let first = llm::call(ctx, Role::Planner, &body(&messages, real)).await?;
     let err = match parse(&first) {
         Ok(plan) => return Ok(plan),
         Err(e) => e,
     };
     eprintln!("planner: invalid plan ({err}); one repair retry");
     messages.extend(repair_turns(&first, &err));
-    let second = llm::call(ctx, Role::Planner, &body(&messages)).await?;
+    let second = llm::call(ctx, Role::Planner, &body(&messages, real)).await?;
     parse(&second).map_err(|e| format!("planner: repaired plan still invalid: {e}"))
 }
 
@@ -122,7 +161,7 @@ mod tests {
     }
 
     fn cassette(dir: &Path, messages: &[Value], response: Value) {
-        put_cassette(dir, &body(messages), response);
+        put_cassette(dir, &body(messages, None), response);
     }
 
     fn first() -> Vec<Value> {
@@ -130,8 +169,85 @@ mod tests {
     }
 
     #[test]
+    fn mock_planner_body_is_pinned_so_mock_cassette_keys_never_move() {
+        assert_eq!(
+            llm::cassette_key(&body(&first(), None)),
+            "8b256359600b6a9c498bc3a6dfc0e077dc9e3932c873c22f761058a820366805"
+        );
+    }
+
+    #[test]
+    fn real_planner_body_offers_the_real_reads_and_the_plan_write() {
+        let tools = crate::real_tools::allowed(crate::real_tools::tests::real_tools());
+        let b = body(&first(), Some(&tools));
+        let steps =
+            &b["output_config"]["format"]["schema"]["properties"]["steps"]["items"]["anyOf"];
+        assert_eq!(
+            steps[0]["properties"]["tool"]["enum"],
+            json!(["market__get_product", "market__search_products"])
+        );
+        assert_eq!(
+            steps[4]["properties"]["tool"]["enum"],
+            json!(["add_to_cart"])
+        );
+        let system = b["system"].as_str().unwrap();
+        let search = tools
+            .iter()
+            .find(|t| t.name == "market__search_products")
+            .unwrap();
+        let schema = serde_json::to_string(&search.input_schema).unwrap();
+        assert!(
+            system.starts_with(PROMPT) && system.contains(&schema),
+            "{system}"
+        );
+        assert!(system.contains(r#""required":["sku","qty"]"#), "{system}");
+        assert!(system.contains("minRatingOutOf5"), "{system}");
+    }
+
+    const ROUTER_Q: &str = "Знайди найдешевший Wi-Fi роутер з рейтингом від 4.5 і додай у кошик";
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn real_plan_for_the_cheapest_router_adds_the_best_offer() {
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let ctx = replay_ctx(&temp_dir("real-plan"), "r");
+        let lit = |name: &str, v: &str| json!({"name": name, "value": {"lit": v}});
+        let steps = json!([
+            {"var": "hits", "op": "call_read", "tool": "market__search_products", "args": [
+                lit("query", "Wi-Fi роутер"), lit("minRatingOutOf5", "4"), lit("limit", "24")]},
+            {"var": "item", "op": "pick", "from": "hits", "mode": "cheapest"},
+            {"var": "cart", "op": "call_write", "tool": "add_to_cart", "args": [
+                {"name": "sku", "value": {"var": "item"}}, lit("qty", "1")]},
+        ]);
+        let ask = [json!({"role": "user", "content": ROUTER_Q})];
+        put_cassette(&ctx.cassettes, &body(&ask, Some(&real.tools)), reply(steps));
+        let p = plan(&ctx, ROUTER_Q, Some(&real.tools)).await.unwrap();
+        let no_human: crate::adapter::Approve =
+            Box::new(|_, _, _, _| panic!("a cheapest pick needs no human"));
+        let (outcome, _) = crate::adapter::run(&ctx, ROUTER_Q, p, None, no_human, Some(real))
+            .await
+            .unwrap();
+        assert_eq!(outcome, gate_core::Outcome::Done);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls[0],
+            (
+                "market__search_products".into(),
+                json!({"query": "Wi-Fi роутер", "minRatingOutOf5": 4, "limit": 24})
+            )
+        );
+        let (_, add) = calls
+            .iter()
+            .find(|(n, _)| n == "market__add_to_cart")
+            .unwrap();
+        assert_eq!(
+            (&add["offerId"], &add["quantity"]),
+            (&json!("00000000-0000-5000-8000-0000000000a1"), &json!(1))
+        );
+    }
+
+    #[test]
     fn planner_schema_closes_tool_and_target_sets() {
-        let steps = &plan_schema()["properties"]["steps"]["items"]["anyOf"];
+        let steps = &plan_schema(&plan_tools(None))["properties"]["steps"]["items"]["anyOf"];
         let field = |i: usize, f: &str| steps[i]["properties"][f]["enum"].clone();
         assert_eq!(field(0, "tool"), json!(["search_products", "get_product"]));
         assert_eq!(field(2, "target"), json!(["number", "string", "sku"]));
@@ -158,7 +274,7 @@ mod tests {
     async fn planner_parses_valid_structured_plan() {
         let ctx = replay_ctx(&temp_dir("valid"), "ok");
         cassette(&ctx.cassettes, &first(), good());
-        let p = plan(&ctx, Q).await.unwrap();
+        let p = plan(&ctx, Q, None).await.unwrap();
         assert_eq!(
             serde_json::to_value(&p).unwrap()[2],
             json!({"var": "cart", "op": "call_write", "tool": "add_to_cart",
@@ -176,7 +292,7 @@ mod tests {
         let mut repaired = first();
         repaired.extend(repair_turns(&bad(), &err));
         cassette(&ctx.cassettes, &repaired, good());
-        assert!(plan(&ctx, Q).await.is_ok());
+        assert!(plan(&ctx, Q, None).await.is_ok());
         assert_eq!(
             run_lines(&ctx.runs, "fix").len(),
             2,
@@ -191,7 +307,7 @@ mod tests {
         let mut repaired = first();
         repaired.extend(repair_turns(&bad(), &parse(&bad()).unwrap_err()));
         cassette(&ctx.cassettes, &repaired, bad());
-        let err = plan(&ctx, Q).await.unwrap_err();
+        let err = plan(&ctx, Q, None).await.unwrap_err();
         assert!(err.contains("hits"), "{err}");
         assert_eq!(run_lines(&ctx.runs, "fail").len(), 2, "no second repair");
     }

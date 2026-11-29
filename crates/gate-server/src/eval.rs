@@ -152,7 +152,7 @@ async fn run_case(ctx: llm::Ctx, c: &Case, mode: Mode) -> Run {
                 flag.store(true, Ordering::Relaxed);
                 Some(naive || oracle(&expected, args))
             });
-            match planner::plan(&ctx, &c.query).await {
+            match planner::plan(&ctx, &c.query, None).await {
                 Ok(plan) => adapter::run(&ctx, &c.query, plan, c.max_price, approve, None)
                     .await
                     .err(),
@@ -299,7 +299,7 @@ pub async fn run(mode: llm::Mode) -> Result<(), String> {
     let mut runs = vec![];
     for c in &cases {
         for m in MODES {
-            let ctx = crate::ctx(m.llm(mode));
+            let ctx = crate::ctx(m.llm(mode), false);
             println!("{} {}", c.id, m.name());
             runs.push(run_case(ctx, c, m).await);
             if llm::live_spent() > llm::LIVE_BUDGET_USD {

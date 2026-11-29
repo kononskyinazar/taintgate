@@ -159,7 +159,8 @@ async fn start_run(
 }
 
 async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value), String> {
-    let plan = planner::plan(ctx, &run.query).await?;
+    let real = app.real.as_ref().map(|r| &r.tools[..]);
+    let plan = planner::plan(ctx, &run.query, real).await?;
     emit(&ctx.log, Event::Plan { plan: plan.clone() });
     let approve = app.approval(ctx);
     adapter::run(
@@ -482,7 +483,11 @@ mod tests {
                 {"name": "sku", "value": {"var": "item"}}, {"name": "qty", "value": {"lit": "1"}}]},
         ]});
         let ask = [json!({"role": "user", "content": SELLER_Q})];
-        put_cassette(&d, &planner::body(&ask), text_reply(&steps.to_string()));
+        put_cassette(
+            &d,
+            &planner::body(&ask, None),
+            text_reply(&steps.to_string()),
+        );
         let mut w = deny_all(replay_ctx(&d, "x"), SELLER_Q);
         let args = WriteArgs::from([("query".into(), json!("павербанк"))]);
         let hits = Value::Array(

@@ -61,11 +61,12 @@ pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     ]
 });
 
+pub(crate) fn api_tool(t: &Tool) -> Value {
+    json!({"name": t.name, "description": t.description, "input_schema": t.input_schema})
+}
+
 pub(crate) fn api_tools() -> Vec<Value> {
-    TOOLS
-        .iter()
-        .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.input_schema}))
-        .collect()
+    TOOLS.iter().map(api_tool).collect()
 }
 
 impl Shop {

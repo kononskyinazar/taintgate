@@ -280,7 +280,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn real_tools() -> Vec<Tool> {
+    pub(crate) fn real_tools() -> Vec<Tool> {
         serde_json::from_str(include_str!("../../../fixtures/real/tools.json")).unwrap()
     }
 

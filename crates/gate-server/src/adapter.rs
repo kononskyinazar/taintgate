@@ -418,7 +418,7 @@ pub(crate) mod tests {
             ..replay_ctx(runs, id)
         };
         let q = "Знайди павербанк до 1000 грн і додай у кошик";
-        let plan = crate::planner::plan(&ctx, q).await.unwrap();
+        let plan = crate::planner::plan(&ctx, q, None).await.unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
         run(&ctx, q, plan, Some(1000), ask, None).await.unwrap().0
     }
