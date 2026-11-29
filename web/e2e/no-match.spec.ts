@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { sse } from "./helpers";
 
 const query = "Знайди телепорт до 500 грн";
 const plan = {
@@ -34,13 +35,19 @@ const finished = {
 	outcome: "NoMatch",
 	cart: { cart: [] },
 };
+const rejectedAll = [
+	plan,
+	hits,
+	{ type: "node_state", step: 0, state: "done" },
+	finished,
+];
 
 async function noMatch(page: Page, events: object[]) {
 	await page.route("**/runs", (r) => r.fulfill({ json: { id: "run-none" } }));
 	await page.route("**/runs/run-none/events", (r) =>
 		r.fulfill({
 			contentType: "text/event-stream",
-			body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""),
+			body: sse(events),
 		}),
 	);
 	await page.goto("/");
@@ -74,12 +81,7 @@ test("an empty search says nothing was found, echoes the query and hints, withou
 test("when the model rejects every result, it says how many were found and keeps the cards", async ({
 	page,
 }) => {
-	const none = await noMatch(page, [
-		plan,
-		hits,
-		{ type: "node_state", step: 0, state: "done" },
-		finished,
-	]);
+	const none = await noMatch(page, rejectedAll);
 	await expect(none).toContainText(
 		"Пошук знайшов 2 товари, але жоден не відповідає запиту.",
 	);
@@ -94,12 +96,7 @@ test("when the model rejects every result, it says how many were found and keeps
 test("no step of a no-match run is shown as pending or awaiting", async ({
 	page,
 }) => {
-	const none = await noMatch(page, [
-		plan,
-		hits,
-		{ type: "node_state", step: 0, state: "done" },
-		finished,
-	]);
+	const none = await noMatch(page, rejectedAll);
 	await expect(none).toBeVisible();
 	await page.getByText("Деталі", { exact: true }).click();
 	const graph = page.getByRole("region", { name: "План" });

@@ -1,15 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { realCart, realShop } from "./helpers";
-
-async function powerbank(page: Page) {
-	await page.goto("/");
-	await page
-		.getByRole("textbox", { name: "Запит" })
-		.fill("Знайди павербанк до 1000 грн і додай у кошик");
-	await page.getByLabel("Максимальна ціна, грн").fill("1000");
-	await page.getByRole("button", { name: "Запустити" }).click();
-	return page.getByRole("region", { name: "Знайдені товари" });
-}
+import { expect, test } from "@playwright/test";
+import { powerbank, realCart, realShop, sse } from "./helpers";
 
 test("a recorded mock run shows each result as a card with marked fields", async ({
 	page,
@@ -60,8 +50,6 @@ const real = {
 const trusted = (field: string) => ({
 	Trusted: { tool: "market__search_products", field },
 });
-const sse = (events: object[]) =>
-	events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
 
 test("a real-shaped card shows its photo, «від» price and product link", async ({
 	page,

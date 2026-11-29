@@ -88,6 +88,7 @@ export type BlockReason =
 	| "RunId"
 	| "PlanHash"
 	| "Args";
+type Asked = Omit<Approval, "item" | "fields" | "chain" | "quote">;
 export type Approval = {
 	id: string;
 	step: number;
@@ -101,11 +102,20 @@ export type Approval = {
 	quote: string | null;
 };
 
-const many = new Intl.PluralRules("uk");
-const goods = { one: "товар", few: "товари", many: "товарів", other: "товару" };
+const plural = new Intl.PluralRules("uk");
+const count = (
+	n: number,
+	forms: Partial<Record<Intl.LDMLPluralRule, string>> & { other: string },
+) => `${n} ${forms[plural.select(n)] ?? forms.other}`;
+
 export function summary(v: unknown, max = Number.POSITIVE_INFINITY) {
 	const text = Array.isArray(v)
-		? `${v.length} ${goods[many.select(v.length) as keyof typeof goods]}`
+		? count(v.length, {
+				one: "товар",
+				few: "товари",
+				many: "товарів",
+				other: "товару",
+			})
 		: typeof v === "string"
 			? v
 			: JSON.stringify(v);
@@ -152,7 +162,6 @@ export function sellerQuote(
 	return null;
 }
 
-const results = { one: "результату", other: "результатів" };
 export function pickCoverage(
 	mode: PickMode,
 	seen: number,
@@ -165,7 +174,7 @@ export function pickCoverage(
 	const min = readArgs.minRatingOutOf5;
 	return [
 		mode === "cheapest" ? "найдешевший" : "з найвищим рейтингом",
-		`серед перших ${seen} ${many.select(seen) === "one" ? results.one : results.other}`,
+		`серед перших ${count(seen, { one: "результату", other: "результатів" })}`,
 		...(min && "lit" in min ? [`з рейтингом від ${min.lit}`] : []),
 	].join(" ");
 }
@@ -204,7 +213,7 @@ export function deriveRun(events: RunEvent[]) {
 	const status: NodeStatus[] = [];
 	const values: Labeled[] = [];
 	const telemetry: Telemetry[] = [];
-	let asked: Omit<Approval, "item" | "fields" | "chain" | "quote"> | undefined;
+	let asked: Asked | undefined;
 	let blocked: { reason: BlockReason; step?: number } | undefined;
 	let cart: z.infer<typeof cartBody>["cart"] | undefined;
 	let failure: string | undefined;
@@ -314,9 +323,7 @@ export function deriveRun(events: RunEvent[]) {
 		}),
 	);
 
-	function chain(
-		a: Omit<Approval, "item" | "fields" | "chain" | "quote">,
-	): Link[] {
+	function chain(a: Asked): Link[] {
 		const ancestors = new Set<number>();
 		const walk = (to: number) => {
 			for (const e of edges)

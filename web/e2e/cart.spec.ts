@@ -1,15 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { realCart, realShop } from "./helpers";
+import { powerbank, realCart, realShop } from "./helpers";
 
 test("the test shop's cart shows the written line with title, seller and qty", async ({
 	page,
 }) => {
-	await page.goto("/");
-	await page
-		.getByRole("textbox", { name: "Запит" })
-		.fill("Знайди павербанк до 1000 грн і додай у кошик");
-	await page.getByLabel("Максимальна ціна, грн").fill("1000");
-	await page.getByRole("button", { name: "Запустити" }).click();
+	await powerbank(page);
 	const cart = page.getByRole("region", { name: "Кошик" });
 	await expect(cart).toContainText("Павербанк Вишенька 5000 мАг");
 	await expect(cart).toContainText("Вигадана крамниця «Кобза»");

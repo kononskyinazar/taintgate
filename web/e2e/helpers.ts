@@ -59,3 +59,16 @@ export async function realShop(page: Page, cart: Parameters<Page["route"]>[1]) {
 		.check();
 	return page.getByRole("region", { name: "Кошик" });
 }
+
+export const sse = (events: object[]) =>
+	events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+
+export async function powerbank(page: Page) {
+	await page.goto("/");
+	await page
+		.getByRole("textbox", { name: "Запит" })
+		.fill("Знайди павербанк до 1000 грн і додай у кошик");
+	await page.getByLabel("Максимальна ціна, грн").fill("1000");
+	await page.getByRole("button", { name: "Запустити" }).click();
+	return page.getByRole("region", { name: "Знайдені товари" });
+}

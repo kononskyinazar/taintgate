@@ -120,7 +120,6 @@ fn qty(args: &WriteArgs) -> Option<u64> {
     q.as_u64().or_else(|| q.as_str()?.parse().ok())
 }
 
-/// The shopper's limits on every write. `max_price` is the task's ceiling ("до 1000 грн").
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Rules {
     pub max_price: Option<u64>,
