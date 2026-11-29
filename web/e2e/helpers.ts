@@ -26,3 +26,36 @@ export async function decideElsewhereFirst(page: Page) {
 		await route.continue();
 	});
 }
+
+export const realCart = {
+	lines: [
+		{
+			offerId: "o1",
+			productId: "x1",
+			title: "Синтетичний роутер Альфа",
+			sellerName: "Тестовий продавець",
+			quantity: 2,
+			priceUah: 1500,
+			oldPriceUah: 1650,
+			available: true,
+			selectedForCheckout: true,
+			maxQuantity: 5,
+		},
+	],
+	totalUah: 3000,
+	totalBeforeDiscountUah: 3300,
+	discountUah: 300,
+	maxLines: 10,
+	readyForCheckout: true,
+};
+
+export async function realShop(page: Page, cart: Parameters<Page["route"]>[1]) {
+	await page.route("**/config", (r) => r.fulfill({ json: { real: true } }));
+	await page.route("**/cart", cart);
+	await page.goto("/");
+	await page
+		.getByRole("radiogroup", { name: "Магазин" })
+		.getByRole("radio", { name: "Справжній магазин" })
+		.check();
+	return page.getByRole("region", { name: "Кошик" });
+}

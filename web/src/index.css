@@ -149,6 +149,12 @@
 	}
 }
 
+/* Phones scan dark modules on a light ground, so the QR keeps the light theme. */
+.dark .qr {
+	--surface: #ffffff;
+	--text: #1c1c1e;
+}
+
 @utility panel {
 	@apply rounded-lg border bg-surface;
 }

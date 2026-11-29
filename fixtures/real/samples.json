@@ -79,5 +79,17 @@
   "discountUah": 0.0,
   "maxLines": 10,
   "readyForCheckout": false
+ },
+ "checkout": {
+  "checkoutUrl": "https://example.invalid/market/checkout/synthetic",
+  "cartUrl": "https://example.invalid/market/cart",
+  "totalUah": 1500.0,
+  "linesToPay": [
+   {
+    "offerId": "00000000-0000-5000-8000-0000000000a1",
+    "quantity": 1
+   }
+  ],
+  "linesLeftOut": 0
  }
 }

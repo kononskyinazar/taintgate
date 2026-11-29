@@ -207,6 +207,11 @@ pub(crate) mod tests {
                     let refused = ContentBlock::text("read the cart first");
                     return Ok(CallToolResult::error(vec![refused]).into());
                 }
+                "market__create_checkout_link" if added.is_none() => {
+                    let refused = ContentBlock::text("nothing in the cart can be paid");
+                    return Ok(CallToolResult::error(vec![refused]).into());
+                }
+                "market__create_checkout_link" => sample("checkout"),
                 _ => cart.take(),
             };
             let text = ContentBlock::text(out.to_string());

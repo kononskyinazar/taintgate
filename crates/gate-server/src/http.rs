@@ -78,6 +78,7 @@ pub fn router(app: App) -> Router {
         .route("/eval", get(eval))
         .route("/config", get(config))
         .route("/cart", get(cart))
+        .route("/checkout", post(checkout))
         .with_state(app)
 }
 
@@ -306,19 +307,28 @@ async fn config(State(app): State<App>) -> Json<Value> {
 
 /// Lines carry seller text; it goes only to the human's own screen, never to an LLM.
 async fn cart(State(app): State<App>) -> Result<Json<Value>, (StatusCode, String)> {
+    shop(app, "market__get_cart", "прочитати кошик").await
+}
+
+/// Payment and delivery happen in the monobank app; TaintGate only hands over the link.
+async fn checkout(State(app): State<App>) -> Result<Json<Value>, (StatusCode, String)> {
+    shop(
+        app,
+        "market__create_checkout_link",
+        "створити посилання на оплату",
+    )
+    .await
+}
+
+async fn shop(app: App, tool: &str, action: &str) -> Result<Json<Value>, (StatusCode, String)> {
     let real = app.real.ok_or((
         StatusCode::NOT_FOUND,
         "Справжній магазин вимкнено: сервер запущено без --upstream real.".into(),
     ))?;
-    real.call("market__get_cart", json!({}))
+    real.call(tool, json!({}))
         .await
         .map(Json)
-        .map_err(|e| {
-            (
-                StatusCode::BAD_GATEWAY,
-                format!("Не вдалося прочитати кошик: {e}"),
-            )
-        })
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Не вдалося {action}: {e}")))
 }
 
 #[cfg(test)]
@@ -547,6 +557,57 @@ mod tests {
         assert_eq!(
             *calls.lock().unwrap(),
             [("market__get_cart".to_string(), json!({}))]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_checkout_returns_the_link_or_says_why_not() {
+        let checkout = |url: String| async move {
+            reqwest::Client::new()
+                .post(format!("{url}/checkout"))
+                .send()
+                .await
+                .unwrap()
+        };
+        let (url, _) = start("http-checkout-off", root().join("cassettes")).await;
+        let resp = checkout(url).await;
+        assert_eq!(resp.status(), 404);
+        assert!(resp.text().await.unwrap().contains("--upstream real"));
+
+        let (real, calls) = crate::real_tools::tests::fake().await;
+        let (url, _) = start_real(
+            "http-checkout-on",
+            root().join("cassettes"),
+            Some(real.clone()),
+        )
+        .await;
+        let resp = checkout(url.clone()).await;
+        assert_eq!(resp.status(), 502, "nothing in the cart can be paid");
+        assert!(resp.text().await.unwrap().contains("Не вдалося"));
+
+        real.call("market__get_cart", json!({})).await.unwrap();
+        real.call(
+            "market__add_to_cart",
+            json!({"offerId": "o1", "quantity": 1}),
+        )
+        .await
+        .unwrap();
+        let link: Value = checkout(url).await.json().await.unwrap();
+        assert_eq!(link, crate::real_tools::tests::sample("checkout"));
+        let names: Vec<_> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(n, _)| n.clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "market__create_checkout_link",
+                "market__get_cart",
+                "market__add_to_cart",
+                "market__create_checkout_link"
+            ]
         );
     }
 

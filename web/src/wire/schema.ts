@@ -107,6 +107,14 @@ export const cartResponse = z.object({
 	),
 	totalUah: z.number(),
 	discountUah: z.number().optional(),
+	readyForCheckout: z.boolean().optional(),
+});
+
+export const checkoutResponse = z.object({
+	checkoutUrl: z.string(),
+	cartUrl: z.string(),
+	totalUah: z.number(),
+	linesLeftOut: z.number(),
 });
 
 const metrics = z.object({ mrr: z.number(), recall_at_5: z.number() });

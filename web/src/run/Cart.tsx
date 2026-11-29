@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cartQuery } from "@/wire/api";
+import { Checkout } from "./Checkout";
 import type { Run } from "./derive";
 
 type Line = {
@@ -58,7 +59,7 @@ export function Cart({ real, mock }: { real: boolean; mock: Run["cart"] }) {
 			</div>
 		);
 
-	const { lines, totalUah, discountUah } = q.data;
+	const { lines, totalUah, discountUah, readyForCheckout } = q.data;
 	return (
 		<>
 			<Lines
@@ -84,6 +85,7 @@ export function Cart({ real, mock }: { real: boolean; mock: Run["cart"] }) {
 					<dd>{totalUah} грн</dd>
 				</dl>
 			)}
+			{lines.length > 0 && <Checkout ready={!!readyForCheckout} />}
 		</>
 	);
 }

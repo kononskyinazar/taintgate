@@ -9,6 +9,7 @@ import type { NewRun } from "@/gen/NewRun";
 import { deriveRun, type Run } from "@/run/derive";
 import {
 	cartResponse,
+	checkoutResponse,
 	configResponse,
 	evalResponse,
 	event,
@@ -51,6 +52,11 @@ export const configQuery = queryOptions({
 export const cartQuery = queryOptions({
 	queryKey: ["cart"],
 	queryFn: async () => cartResponse.parse(await (await call("/cart")).json()),
+});
+
+export const checkout = mutationOptions({
+	mutationFn: async () =>
+		checkoutResponse.parse(await (await call("/checkout", {})).json()),
 });
 
 export const startRun = mutationOptions({

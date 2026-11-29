@@ -16,6 +16,7 @@ export default defineConfig({
 			"/eval": api,
 			"/config": api,
 			"/cart": api,
+			"/checkout": api,
 		},
 	},
 });
