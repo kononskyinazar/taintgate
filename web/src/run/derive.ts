@@ -77,6 +77,7 @@ export type BlockReason =
 	| "denied"
 	| "timeout"
 	| "OverBudget"
+	| "OverQty"
 	| "RunId"
 	| "PlanHash"
 	| "Args";
@@ -195,8 +196,8 @@ export function deriveRun(events: RunEvent[]) {
 							? e.outcome.Rejected
 							: e.timed_out
 								? "timeout"
-								: e.outcome === "OverBudget"
-									? "OverBudget"
+								: e.outcome === "OverBudget" || e.outcome === "OverQty"
+									? e.outcome
 									: "denied",
 				};
 				break;

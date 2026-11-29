@@ -64,8 +64,9 @@ export function ApprovalDialog({ approval }: { approval?: Approval }) {
 						<AlertDialogHeader>
 							<AlertDialogTitle>Агент хоче змінити кошик</AlertDialogTitle>
 							<AlertDialogDescription>
-								Запис залежить від тексту продавця. Перевірте, звідки кожне
-								значення, і вирішіть.
+								{originOf(sources) === "untrusted"
+									? "Запис залежить від тексту продавця. Перевірте, звідки кожне значення, і вирішіть."
+									: "Ви просили питати перед кожним додаванням. Перевірте запис і вирішіть."}
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 

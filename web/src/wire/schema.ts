@@ -42,7 +42,7 @@ const source = z.union([
 ]);
 
 const outcome = z.union([
-	z.enum(["Done", "Denied", "OverBudget", "NoMatch"]),
+	z.enum(["Done", "Denied", "OverBudget", "OverQty", "NoMatch"]),
 	z.object({ Rejected: z.enum(["RunId", "PlanHash", "Args"]) }),
 ]);
 

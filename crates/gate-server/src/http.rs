@@ -111,6 +111,10 @@ pub struct NewRun {
     mode: Mode,
     #[ts(optional, type = "number")]
     max_price: Option<u64>,
+    #[ts(optional, type = "number")]
+    max_qty: Option<u64>,
+    #[serde(default)]
+    always_ask: bool,
     #[serde(default)]
     live: bool,
 }
@@ -167,7 +171,11 @@ async fn gate(app: &App, ctx: &llm::Ctx, run: &NewRun) -> Result<(Outcome, Value
         ctx,
         &run.query,
         plan,
-        run.max_price,
+        gate_core::Rules {
+            max_price: run.max_price,
+            max_qty: run.max_qty,
+            always_ask: run.always_ask,
+        },
         approve,
         app.real.clone(),
     )

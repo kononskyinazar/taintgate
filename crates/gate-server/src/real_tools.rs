@@ -338,7 +338,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let mut world = Replay(records, item, vec![]);
-        gate_core::run(&plan, "t", None, &mut world).unwrap();
+        gate_core::run(&plan, "t", Default::default(), &mut world).unwrap();
         let sources = world.2;
         move |f: &str| {
             let trusted = sources

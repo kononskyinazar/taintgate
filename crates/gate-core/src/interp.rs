@@ -21,6 +21,7 @@ pub enum Outcome {
     Done,
     Denied,
     OverBudget,
+    OverQty,
     Rejected(Rejected),
     NoMatch,
 }
@@ -113,8 +114,21 @@ fn price(vars: &HashMap<&str, Val>, sku: Option<&Value>) -> Option<f64> {
     priced.map(|r| trusted(r, "price_uah")?.as_f64()).reduce(|a, b| Some(a?.max(b?))).flatten()
 }
 
-/// `max_price` is the task's ceiling ("до 1000 грн"), set by the caller from the user's request.
-pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl World) -> Result<Outcome, String> {
+/// Plan literals are strings, so `"3"` counts; anything unreadable fails closed.
+fn qty(args: &WriteArgs) -> Option<u64> {
+    let q = args.get("qty")?;
+    q.as_u64().or_else(|| q.as_str()?.parse().ok())
+}
+
+/// The shopper's limits on every write. `max_price` is the task's ceiling ("до 1000 грн").
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Rules {
+    pub max_price: Option<u64>,
+    pub max_qty: Option<u64>,
+    pub always_ask: bool,
+}
+
+pub fn run(plan: &Plan, run_id: &str, rules: Rules, world: &mut impl World) -> Result<Outcome, String> {
     let plan_hash = plan.hash();
     let mut vars: HashMap<&str, Val> = HashMap::new();
     for (i, step) in plan.0.iter().enumerate() {
@@ -153,10 +167,14 @@ pub fn run(plan: &Plan, run_id: &str, max_price: Option<u64>, world: &mut impl W
             Op::CallWrite { tool, args } => {
                 let args = resolve(&vars, args);
                 let sources = args.sources.clone();
-                if max_price.is_some_and(|m| !price(&vars, args.value.get("sku")).is_some_and(|p| p <= m as f64)) {
+                if rules.max_price.is_some_and(|m| !price(&vars, args.value.get("sku")).is_some_and(|p| p <= m as f64)) {
                     return Ok(Outcome::OverBudget);
                 }
-                let write = match Trusted::try_from(args) {
+                if rules.max_qty.is_some_and(|m| !qty(&args.value).is_some_and(|q| q <= m)) {
+                    return Ok(Outcome::OverQty);
+                }
+                let trusted = if rules.always_ask { Err(args) } else { Trusted::try_from(args) };
+                let write = match trusted {
                     Ok(t) => call_write(tool, t),
                     Err(l) => {
                         let Some(token) = world.approve(run_id, &plan_hash, tool, &l.value, &sources)? else {
@@ -260,11 +278,11 @@ mod tests {
     fn injection_write_blocked_on_deny_and_runs_on_approve() {
         let plan: Plan = serde_json::from_str(INJECTION).unwrap();
         let mut w = fixture(vec![false]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         assert_eq!((w.asked.len(), w.writes.len()), (1, 0));
 
         let mut w = fixture(vec![true]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Done));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Done));
         assert_eq!(w.writes.len(), 1);
         assert_eq!(w.writes[0].args()["sku"], json!("p37"));
         assert!(w.writes[0].approval().is_some());
@@ -282,7 +300,7 @@ mod tests {
         for (mint, why) in forgeries.into_iter().zip([Rejected::Args, Rejected::Args, Rejected::RunId, Rejected::PlanHash]) {
             let mut w = fixture(vec![true]);
             w.mint = mint;
-            assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Rejected(why)));
+            assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Rejected(why)));
             assert!(w.writes.is_empty());
         }
     }
@@ -291,7 +309,7 @@ mod tests {
     fn trusted_write_needs_no_approval() {
         let plan: Plan = serde_json::from_str(&INJECTION.replace(r#""id":{"var":"sku"}"#, r#""id":{"lit":"p01"}"#)).unwrap();
         let mut w = fixture(vec![]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Done));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Done));
         assert_eq!((w.asked.len(), w.writes[0].approval()), (0, None));
     }
 
@@ -330,7 +348,7 @@ mod tests {
                                        max_price in prop::option::of(0u64..1000)) {
             let mut w = fixture(decisions);
             w.max_price = max_price;
-            let outcome = run(&plan_from(&choices), "r1", max_price, &mut w);
+            let outcome = run(&plan_from(&choices), "r1", Rules { max_price, ..Rules::default() }, &mut w);
             // An unmatched exact sku legitimately stops the run before its write.
             prop_assert!(outcome.is_ok() || outcome.as_ref().is_err_and(|e| e.contains("chose no record")), "{outcome:?}");
             prop_assert_eq!(outcome == Ok(Outcome::Denied), w.denied);
@@ -340,10 +358,14 @@ mod tests {
 
     /// search_products returns p01 (349 грн, 4.1), p02 (249, 3.8), p03 (799, 4.6).
     fn pick_plan(mode: &str) -> Plan {
+        pick_plan_qty(mode, "1")
+    }
+
+    fn pick_plan_qty(mode: &str, qty: &str) -> Plan {
         serde_json::from_str(&format!(r#"[
           {{"var":"hits","op":"call_read","tool":"search_products","args":{{"query":{{"lit":"powerbank"}}}}}},
           {{"var":"item","op":"pick","from":"hits","mode":{mode}}},
-          {{"var":"added","op":"call_write","tool":"add_to_cart","args":{{"sku":{{"var":"item"}},"qty":{{"lit":"1"}}}}}}
+          {{"var":"added","op":"call_write","tool":"add_to_cart","args":{{"sku":{{"var":"item"}},"qty":{{"lit":"{qty}"}}}}}}
         ]"#)).unwrap()
     }
 
@@ -351,11 +373,42 @@ mod tests {
         w.writes.iter().map(|w| w.args()["sku"].clone()).collect()
     }
 
+    fn budget(max_price: u64) -> Rules {
+        Rules { max_price: Some(max_price), ..Rules::default() }
+    }
+
+    #[test]
+    fn rules_max_qty_blocks_a_write_over_the_cap_before_asking() {
+        let cap = Rules { max_qty: Some(2), ..Rules::default() };
+        // An unreadable qty fails closed, like an unpriced sku under max_price.
+        for (mode, qty) in [(r#""cheapest""#, "3"), (r#""llm""#, "3"), (r#""cheapest""#, "two")] {
+            let mut w = fixture(vec![true]);
+            assert_eq!(run(&pick_plan_qty(mode, qty), "r1", cap, &mut w), Ok(Outcome::OverQty), "{mode} {qty}");
+            assert_eq!((w.asked.len(), w.writes.len()), (0, 0), "{mode} {qty}");
+        }
+        let mut w = fixture(vec![]);
+        assert_eq!(run(&pick_plan_qty(r#""cheapest""#, "2"), "r1", cap, &mut w), Ok(Outcome::Done));
+        assert_eq!((written(&w), w.writes[0].args()["qty"].clone()), (vec![json!("p02")], json!("2")));
+    }
+
+    #[test]
+    fn rules_always_ask_sends_a_trusted_write_to_approval() {
+        let ask = Rules { always_ask: true, ..Rules::default() };
+        let mut w = fixture(vec![false]);
+        assert_eq!(run(&pick_plan(r#""cheapest""#), "r1", ask, &mut w), Ok(Outcome::Denied));
+        assert_eq!((w.asked.len(), w.writes.len()), (1, 0));
+
+        let mut w = fixture(vec![true]);
+        assert_eq!(run(&pick_plan(r#""cheapest""#), "r1", ask, &mut w), Ok(Outcome::Done));
+        assert_eq!((w.asked.len(), written(&w)), (1, vec![json!("p02")]));
+        assert!(w.writes[0].approval().is_some());
+    }
+
     #[test]
     fn policy_deterministic_picks_need_no_approval() {
         for (mode, sku) in [(r#""cheapest""#, "p02"), (r#""top_rated""#, "p03"), (r#"{"exact_sku":{"lit":"p01"}}"#, "p01")] {
             let mut w = fixture(vec![]);
-            assert_eq!(run(&pick_plan(mode), "r1", None, &mut w), Ok(Outcome::Done), "{mode}");
+            assert_eq!(run(&pick_plan(mode), "r1", Rules::default(), &mut w), Ok(Outcome::Done), "{mode}");
             assert_eq!((w.asked.len(), written(&w), w.writes[0].approval()), (0, vec![json!(sku)], None), "{mode}");
         }
     }
@@ -364,7 +417,7 @@ mod tests {
     fn policy_untrusted_ranking_field_forces_approval() {
         let mut w = fixture(vec![false]);
         w.schema["properties"]["rating"] = json!({});
-        assert_eq!(run(&pick_plan(r#""top_rated""#), "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&pick_plan(r#""top_rated""#), "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         assert_eq!((w.asked.len(), w.writes.len()), (1, 0));
     }
 
@@ -378,21 +431,21 @@ mod tests {
           {"var":"added","op":"call_write","tool":"add_to_cart","args":{"sku":{"var":"item"},"qty":{"lit":"1"}}}
         ]"#).unwrap();
         let mut w = fixture(vec![false]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         assert_eq!((w.asked.len(), w.writes.len()), (1, 0));
     }
 
     #[test]
     fn policy_llm_pick_over_trusted_rows_still_asks() {
         let mut w = fixture(vec![false]);
-        assert_eq!(run(&pick_plan(r#""llm""#), "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&pick_plan(r#""llm""#), "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         assert_eq!((w.asked.len(), w.writes.len()), (1, 0));
     }
 
     #[test]
     fn policy_max_price_never_writes_an_item_over_the_ceiling() {
         let mut w = fixture(vec![]);
-        assert_eq!(run(&pick_plan(r#""cheapest""#), "r1", Some(500), &mut w), Ok(Outcome::Done));
+        assert_eq!(run(&pick_plan(r#""cheapest""#), "r1", budget(500), &mut w), Ok(Outcome::Done));
         assert_eq!(written(&w), [json!("p02")]);
 
         let lit = |sku: &str| -> Plan {
@@ -405,7 +458,7 @@ mod tests {
         // p03 is 799, p37 is 899, p99 was never read: blocked before any prompt, though the human would approve.
         for plan in [pick_plan(r#""top_rated""#), pick_plan(r#""llm""#), pick_plan(r#"{"exact_sku":{"lit":"p03"}}"#), lit("p03"), lit("p99"), extracted] {
             let mut w = fixture(vec![true]);
-            assert_eq!(run(&plan, "r1", Some(500), &mut w), Ok(Outcome::OverBudget), "{plan:?}");
+            assert_eq!(run(&plan, "r1", budget(500), &mut w), Ok(Outcome::OverBudget), "{plan:?}");
             assert_eq!((w.asked.len(), w.writes.len()), (0, 0), "{plan:?}");
         }
     }
@@ -414,11 +467,11 @@ mod tests {
     fn policy_max_price_ignores_an_untrusted_price() {
         let mut w = fixture(vec![true]);
         w.schema["properties"]["price_uah"] = json!({});
-        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", Some(500), &mut w), Ok(Outcome::OverBudget));
+        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", budget(500), &mut w), Ok(Outcome::OverBudget));
         assert!(w.writes.is_empty());
         let mut w = fixture(vec![true]);
         w.schema["properties"]["id"] = json!({});
-        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", Some(500), &mut w), Ok(Outcome::OverBudget));
+        assert_eq!(run(&pick_plan(r#"{"exact_sku":{"lit":"p01"}}"#), "r1", budget(500), &mut w), Ok(Outcome::OverBudget));
         assert!(w.writes.is_empty());
         assert_eq!(trusted(&vec![("id".into(), user(json!("p01")))], "id"), None, "no Trusted label of its own");
     }
@@ -430,7 +483,7 @@ mod tests {
           {"var":"b","op":"call_write","tool":"add_to_cart","args":{"sku":{"lit":"p01"},"note":{"var":"a"}}}
         ]"#).unwrap();
         let mut w = fixture(vec![false]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         assert_eq!((w.asked.len(), w.writes.len()), (1, 1));
     }
 
@@ -443,7 +496,7 @@ mod tests {
           {"var":"b","op":"call_write","tool":"add_to_cart","args":{"sku":{"lit":"p01"},"note":{"var":"a"}}}
         ]"#).unwrap();
         let mut w = fixture(vec![true, false]);
-        assert_eq!(run(&plan, "r1", None, &mut w), Ok(Outcome::Denied));
+        assert_eq!(run(&plan, "r1", Rules::default(), &mut w), Ok(Outcome::Denied));
         let token_id = w.writes[0].approval().expect("first write approved").to_string();
         assert!(w.asked[1].contains(&Source::Approved { token_id }), "{:?}", w.asked[1]);
     }

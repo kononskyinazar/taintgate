@@ -7,7 +7,7 @@ import { evalQuery, type NewRun } from "@/wire/api";
 import type { evalResponse } from "@/wire/schema";
 import { nearestRankPercentile, wilson } from "./stats";
 
-type ReplayRun = Omit<NewRun, "live">;
+type ReplayRun = Omit<NewRun, "always_ask" | "live">;
 
 type Results = NonNullable<z.infer<typeof evalResponse>["eval"]>;
 type Case = Results["cases"][number];

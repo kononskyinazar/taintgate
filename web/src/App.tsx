@@ -23,6 +23,7 @@ export default function App() {
 	const [draft, setDraft] = useState<NewRun>({
 		query: "",
 		mode: "gate",
+		always_ask: false,
 		live: false,
 	});
 	const [runId, setRunId] = useState<string>();
@@ -137,7 +138,7 @@ export default function App() {
 				<EvalPage
 					onReplay={(r) => {
 						setRoute("run");
-						go({ ...r, live: false });
+						go({ ...r, always_ask: false, live: false });
 					}}
 				/>
 			</TabsContent>

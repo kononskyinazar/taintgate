@@ -222,9 +222,10 @@ mod tests {
         let p = plan(&ctx, ROUTER_Q, Some(&real.tools)).await.unwrap();
         let no_human: crate::adapter::Approve =
             Box::new(|_, _, _, _| panic!("a cheapest pick needs no human"));
-        let (outcome, _) = crate::adapter::run(&ctx, ROUTER_Q, p, None, no_human, Some(real))
-            .await
-            .unwrap();
+        let (outcome, _) =
+            crate::adapter::run(&ctx, ROUTER_Q, p, Default::default(), no_human, Some(real))
+                .await
+                .unwrap();
         assert_eq!(outcome, gate_core::Outcome::Done);
         let calls = calls.lock().unwrap();
         assert_eq!(
@@ -277,7 +278,7 @@ mod tests {
             tx.send(s.to_vec()).unwrap();
             Some(false)
         });
-        let outcome = crate::adapter::run(&ctx, q, p, None, deny, Some(real)).await;
+        let outcome = crate::adapter::run(&ctx, q, p, Default::default(), deny, Some(real)).await;
         let adds = calls
             .lock()
             .unwrap()

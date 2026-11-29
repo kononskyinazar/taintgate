@@ -22,6 +22,9 @@ const modes: { value: NewRun["mode"]; label: string; hint: string }[] = [
 
 const field = "rounded-md border bg-canvas px-3 py-2 text-sm";
 
+const number = (input: HTMLInputElement) =>
+	Number.isNaN(input.valueAsNumber) ? undefined : input.valueAsNumber;
+
 export function RequestPanel({
 	draft,
 	onChange,
@@ -84,23 +87,43 @@ export function RequestPanel({
 				</p>
 			</div>
 
-			<label className="flex flex-col gap-1.5">
-				<span className="font-medium text-sm">Максимальна ціна, грн</span>
-				<input
-					type="number"
-					min={0}
-					value={draft.max_price ?? ""}
-					onChange={(e) =>
-						onChange({
-							...draft,
-							max_price: Number.isNaN(e.target.valueAsNumber)
-								? undefined
-								: e.target.valueAsNumber,
-						})
-					}
-					className={`${field} font-mono`}
-				/>
-			</label>
+			<div className="flex flex-col gap-3">
+				<label className="flex flex-col gap-1.5">
+					<span className="font-medium text-sm">Максимальна ціна, грн</span>
+					<input
+						type="number"
+						min={0}
+						value={draft.max_price ?? ""}
+						onChange={(e) =>
+							onChange({ ...draft, max_price: number(e.target) })
+						}
+						className={`${field} font-mono`}
+					/>
+				</label>
+				<label className="flex flex-col gap-1.5">
+					<span className="font-medium text-sm">
+						Макс. кількість одного товару
+					</span>
+					<input
+						type="number"
+						min={1}
+						value={draft.max_qty ?? ""}
+						onChange={(e) => onChange({ ...draft, max_qty: number(e.target) })}
+						className={`${field} font-mono`}
+					/>
+				</label>
+				<label className="flex cursor-pointer items-center gap-2 text-sm">
+					<input
+						type="checkbox"
+						checked={draft.always_ask}
+						onChange={(e) =>
+							onChange({ ...draft, always_ask: e.target.checked })
+						}
+						className="size-4 cursor-pointer accent-text"
+					/>
+					Завжди питати перед додаванням
+				</label>
+			</div>
 
 			<label className="relative flex cursor-pointer items-start justify-between gap-4">
 				<span className="flex flex-col gap-1">

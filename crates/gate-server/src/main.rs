@@ -197,7 +197,10 @@ async fn run(args: &[String]) -> Result<(), String> {
                 &ctx,
                 &a.query,
                 plan,
-                a.max_price,
+                gate_core::Rules {
+                    max_price: a.max_price,
+                    ..Default::default()
+                },
                 cli_approval(a.approve),
                 None,
             )

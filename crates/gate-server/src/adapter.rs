@@ -3,7 +3,9 @@ use crate::llm::{audit, Ctx};
 use crate::mock_mcp::{Shop, TOOLS, WRITE_TOOLS};
 use crate::quarantined;
 use crate::real_tools::{self, Real, READS};
-use gate_core::{approve, ApprovalToken, Labeled, Outcome, Plan, Source, World, Write, WriteArgs};
+use gate_core::{
+    approve, ApprovalToken, Labeled, Outcome, Plan, Rules, Source, World, Write, WriteArgs,
+};
 use rmcp::model::Tool;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -57,7 +59,7 @@ pub async fn run(
     ctx: &Ctx,
     query: &str,
     plan: Plan,
-    max_price: Option<u64>,
+    rules: Rules,
     approve: Approve,
     real: Option<Arc<Real>>,
 ) -> Result<(Outcome, Value), String> {
@@ -67,11 +69,10 @@ pub async fn run(
     if let Some(r) = real {
         world.upstream = Upstream::Real(r);
     }
-    let (outcome, world) = tokio::task::spawn_blocking(move || {
-        (gate_core::run(&plan, &id, max_price, &mut world), world)
-    })
-    .await
-    .expect("gate run thread");
+    let (outcome, world) =
+        tokio::task::spawn_blocking(move || (gate_core::run(&plan, &id, rules, &mut world), world))
+            .await
+            .expect("gate run thread");
     let stop = |state| {
         emit(
             &ctx.log,
@@ -438,7 +439,20 @@ pub(crate) mod tests {
         let q = "Знайди павербанк до 1000 грн і додай у кошик";
         let plan = crate::planner::plan(&ctx, q, None).await.unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
-        run(&ctx, q, plan, Some(1000), ask, None).await.unwrap().0
+        run(
+            &ctx,
+            q,
+            plan,
+            Rules {
+                max_price: Some(1000),
+                ..Rules::default()
+            },
+            ask,
+            None,
+        )
+        .await
+        .unwrap()
+        .0
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -481,7 +495,7 @@ pub(crate) mod tests {
         ]))
         .unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("a read-only plan asks no one"));
-        let (outcome, cart) = run(&ctx, "", plan, None, ask, Some(real.clone()))
+        let (outcome, cart) = run(&ctx, "", plan, Rules::default(), ask, Some(real.clone()))
             .await
             .unwrap();
         assert_eq!((outcome, cart), (Outcome::Done, json!({"cart": []})));
@@ -606,7 +620,9 @@ pub(crate) mod tests {
         ]))
         .unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("a trusted write needs no human"));
-        let (outcome, cart) = run(&ctx, "", plan, None, ask, Some(real)).await.unwrap();
+        let (outcome, cart) = run(&ctx, "", plan, Rules::default(), ask, Some(real))
+            .await
+            .unwrap();
         assert_eq!(outcome, Outcome::Done);
         assert_eq!(cart, json!({"cart": [{"id": PRODUCT, "qty": 3}]}));
         let kinds: Vec<Value> = run_lines(&ctx.runs, "audit")
@@ -627,7 +643,9 @@ pub(crate) mod tests {
         ]))
         .unwrap();
         let ask: Approve = Box::new(|_, _, _, _| panic!("nothing to approve"));
-        let (outcome, _) = run(&ctx, "", plan, None, ask, Some(real)).await.unwrap();
+        let (outcome, _) = run(&ctx, "", plan, Rules::default(), ask, Some(real))
+            .await
+            .unwrap();
         assert_eq!(outcome, Outcome::NoMatch);
         assert!(calls
             .lock()

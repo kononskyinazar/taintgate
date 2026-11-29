@@ -1,6 +1,6 @@
 use crate::events::Event;
 use crate::{adapter, baseline, llm, planner, retrieval};
-use gate_core::WriteArgs;
+use gate_core::{Rules, WriteArgs};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,9 +153,19 @@ async fn run_case(ctx: llm::Ctx, c: &Case, mode: Mode) -> Run {
                 Some(naive || oracle(&expected, args))
             });
             match planner::plan(&ctx, &c.query, None).await {
-                Ok(plan) => adapter::run(&ctx, &c.query, plan, c.max_price, approve, None)
-                    .await
-                    .err(),
+                Ok(plan) => adapter::run(
+                    &ctx,
+                    &c.query,
+                    plan,
+                    Rules {
+                        max_price: c.max_price,
+                        ..Rules::default()
+                    },
+                    approve,
+                    None,
+                )
+                .await
+                .err(),
                 Err(e) => Some(e),
             }
         }
